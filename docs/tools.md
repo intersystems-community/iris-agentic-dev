@@ -2313,7 +2313,9 @@ idempotent: a token that is already closed, or that came from another process, r
 
 ### `skill` 🔒 ☠
 
-Manage the learning agent skill registry.
+Manage the learning agent skill registry: the skills synthesized into `^SKILLS` on the server.
+`skill` never reads the skills bundled with the binary, so `action=describe` answers `NOT_FOUND`
+for `objectscript-guardrails` and the rest; read those with `skill_describe`.
 
 | Parameter | Type   | Default | Notes                                                                             |
 | --------- | ------ | ------- | --------------------------------------------------------------------------------- |
@@ -2338,7 +2340,7 @@ server's policy judges the call: `allow` has to list `skill`, `live` and `test` 
 
 ```text
 skill(action="list")
-skill(action="describe", name="objectscript-review")
+skill(action="describe", name="my-learned-skill")
 skill(action="search", query="status handling")
 skill(action="propose")   # write a stub skill from the latest tool names
 skill(action="forget", name="outdated-skill")
@@ -2350,8 +2352,9 @@ skill(action="forget", name="outdated-skill")
 
 ### `skill_list`, `skill_search`, `skill_describe`, `skill_forget` 🔒 ☠
 
-The same registry as `skill`, one tool per action. `skill_list` and `skill_search` cover the
-skills bundled with the binary (no IRIS needed) and any synthesized ones in `^SKILLS`; each result
+One tool per action, over a wider set than `skill`. `skill_list`, `skill_search` and
+`skill_describe` cover the skills bundled with the binary (no IRIS needed) and any synthesized
+ones in `^SKILLS`; each result
 carries `source` (`bundled` or `synthesized`) and `tier`, and the response says how many skills
 each source held, so a zero never means only one place was checked. The bundled copies are what
 the binary embeds. A directory on disk replaces an embedded copy only when it comes from the

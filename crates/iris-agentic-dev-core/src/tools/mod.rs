@@ -7390,7 +7390,7 @@ Methods:
     }
 
     #[tool(
-        description = "Manage the learning agent skill registry. action=list returns all skills, action=describe returns one skill, action=search finds skills by keyword, action=forget removes a skill, action=propose mines recent tool calls and synthesizes a new skill (requires ≥5 calls). forget is a destructive action (requires IRIS_DESTRUCTIVE_TOOLS_ENABLED=1).",
+        description = "Manage the learning agent skills synthesized into the IRIS ^SKILLS global. Bundled skills such as objectscript-guardrails are not here: read them with skill_describe or skill_search. action=list returns all ^SKILLS entries, action=describe returns one, action=search finds skills by keyword, action=forget removes a skill, action=propose mines recent tool calls and synthesizes a new skill (requires ≥5 calls). forget is a destructive action (requires IRIS_DESTRUCTIVE_TOOLS_ENABLED=1).",
         output_schema = output_schemas::oneof_output_schema::<SkillResponse>()
     )]
     async fn skill(
@@ -10312,7 +10312,7 @@ impl ServerHandler for IrisTools {
             .with_instructions(
                 "iris-agentic-dev: composable MCP tools for ObjectScript and IRIS development. \
                  Before writing or editing any ObjectScript code (.cls/.mac/.int), call \
-                 skill(action=\"describe\") for objectscript-guardrails and objectscript-review \
+                 skill_describe for objectscript-guardrails and objectscript-review \
                  and follow their checklists — this includes Storage block handling. \"Save\" and \
                  \"compile\" mean the IRIS server, not just disk: iris_compile only recompiles \
                  source IRIS already has stored — it never reads local files. After editing a \
