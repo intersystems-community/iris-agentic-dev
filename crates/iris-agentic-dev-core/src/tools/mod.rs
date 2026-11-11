@@ -4300,6 +4300,14 @@ impl IrisTools {
                     .map(|cls| format!("{}.cls", cls))
                     .filter(|_| !is_routine_file)
                     .unwrap_or(file_name);
+                // A class may not lay its storage over a code-storage or blocklisted global; a
+                // fixed rule, whatever the compile-time switch says.
+                if let Some(err) =
+                    crate::tools::target::storage_globals_refusal(&doc_name, &content)?
+                {
+                    self.record_call("iris_compile", false);
+                    return err_result(err);
+                }
                 // Compile-time code execution gate, on the file and on every include it names
                 // that is already stored. A refusal is an error result.
                 if gate.on {

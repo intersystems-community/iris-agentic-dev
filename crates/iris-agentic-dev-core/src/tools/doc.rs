@@ -843,6 +843,9 @@ fn write_result_succeeded(result: &rmcp::model::CallToolResult) -> bool {
 /// The compile-time gate on `content` as the document `name`: the gate's switch for the target
 /// server, and the refusal when the switch is on and the text holds code that runs while it
 /// compiles. Pure, so a caller can run it before it sends anything.
+///
+/// The storage-globals gate rides along: a class may not lay its storage over a code-storage or
+/// blocklisted global. It is a fixed rule, so it runs with the compile-time switch off too.
 fn compile_time_gate(
     name: &str,
     content: &str,
@@ -852,6 +855,10 @@ fn compile_time_gate(
         crate::policy::code_edit_gate::check_compile_time_code_mode(content, name)
     } else {
         None
+    };
+    let refusal = match refusal {
+        Some(r) => Some(r),
+        None => crate::tools::target::storage_globals_refusal(name, content)?,
     };
     Ok((gate, refusal))
 }

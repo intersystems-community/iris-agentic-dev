@@ -1,0 +1,246 @@
+//! The storage-globals gate on `iris_doc`'s write point: a class written through iad may not lay
+//! its storage over a code-storage global (fixed rule) or a global on the server's blocklist.
+//!
+//! Without it, a class whose SQL map was `<Global>^ROUTINE</Global>` compiled through `iris_doc`,
+//! and `iris_query` then read routine names out of `^ROUTINE` (measured on master 5381d179,
+//! 2026-11-11), while `iris_execute` naming `^ROUTINE` is `CODE_EDIT_BLOCKED`.
+//!
+//! Run: `RUST_TEST_THREADS=12 cargo test --features testing --test unit test_storage_globals_gate`
+
+use iris_agentic_dev_core::policy::storage_globals_gate::check_storage_globals;
+use serde_json::Value;
+
+const DOC: &str = "IadSec.Probe.cls";
+
+fn udl_sql(map_body: &str) -> String {
+    format!(
+        "Class IadSec.Probe Extends %Persistent [ StorageStrategy = SQLStorage ]\n{{\n\n\
+         Property Name As %String;\n\n\
+         Index IdKey On Name [ IdKey, Unique ];\n\n\
+         Storage SQLStorage\n{{\n<SQLMap name=\"Master\">\n{map_body}\n<Type>data</Type>\n</SQLMap>\n\
+         <Type>%Storage.SQL</Type>\n}}\n\n}}\n"
+    )
+}
+
+fn udl_default(keywords: &str) -> String {
+    format!(
+        "Class IadSec.Probe Extends %Persistent\n{{\n\nProperty Name As %String;\n\n\
+         Storage Default\n{{\n<Data name=\"ProbeDefaultData\">\n<Value name=\"1\">\n\
+         <Value>%%CLASSNAME</Value>\n</Value>\n</Data>\n{keywords}\n\
+         <Type>%Storage.Persistent</Type>\n}}\n\n}}\n"
+    )
+}
+
+fn code(r: &Option<Value>) -> &str {
+    r.as_ref()
+        .and_then(|v| v["error_code"].as_str())
+        .unwrap_or("<passed>")
+}
+
+fn check(text: &str, blocklist: &[&str]) -> Option<Value> {
+    let bl: Vec<String> = blocklist.iter().map(|s| s.to_string()).collect();
+    check_storage_globals(text, DOC, &bl, "s1")
+}
+
+#[test]
+fn a_map_over_a_code_storage_global_is_refused_in_every_spelling() {
+    for body in [
+        "<Global>^ROUTINE</Global>",
+        "<Global>ROUTINE</Global>",
+        "<Global>^routine</Global>",
+        "<Global>^|\"%SYS\"|ROUTINE</Global>",
+        "<Global>^[\"USER\"]rOBJ</Global>",
+        "<Global>^IadX</Global>\n<Subscript name=\"1\">\n<DataAccess>^oddDEF({L1})</DataAccess>\n</Subscript>",
+        "<Global>^IadX</Global>\n<Data name=\"S\">\n<RetrievalCode> s {S}=$G(^ROUTINE({L1},0))</RetrievalCode>\n</Data>",
+        "<Global>^IadX</Global>\n<Data name=\"S\">\n<RetrievalCode><![CDATA[ s {S}=$G(^rOBJ({L1})) ]]></RetrievalCode>\n</Data>",
+    ] {
+        let r = check(&udl_sql(body), &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{body}: {r:?}");
+    }
+    let r = check(
+        &udl_sql("<Global>^ROUTINE</Global>").replace(
+            "SQLStorage\n{",
+            "SQLStorage\n{\n<SqlIdExpression>$i(^IadX)</SqlIdExpression>",
+        ),
+        &[],
+    );
+    assert_eq!(code(&r), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn default_storage_over_a_code_storage_global_is_refused() {
+    for kw in [
+        "<DataLocation>^ROUTINE</DataLocation>",
+        "<IdLocation>^oddDEF</IdLocation>",
+        "<IndexLocation>^rINDEX</IndexLocation>",
+        "<StreamLocation>rOBJ</StreamLocation>",
+        "<CounterLocation>^ROUTINE</CounterLocation>",
+    ] {
+        let r = check(&udl_default(kw), &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{kw}: {r:?}");
+    }
+}
+
+#[test]
+fn a_counter_in_sql_id_expression_is_read() {
+    let text = udl_sql("<Global>^IadX</Global>").replace(
+        "SQLStorage\n{",
+        "SQLStorage\n{\n<SqlIdExpression>$i(^ROUTINE(\"n\"))</SqlIdExpression>",
+    );
+    assert_eq!(code(&check(&text, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn a_brace_line_inside_map_code_does_not_end_the_scan() {
+    // A `}` alone on a line inside a CDATA value must not be taken for the end of the block.
+    let body = "<Global>^IadX</Global>\n<Data name=\"S\">\n<RetrievalCode><![CDATA[ if 1 {\n}\n]]></RetrievalCode>\n</Data>\n<Global>^ROUTINE</Global>";
+    assert_eq!(code(&check(&udl_sql(body), &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn class_xml_storage_is_read() {
+    let xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Export generator=\"IRIS\" version=\"26\">\n\
+               <Class name=\"IadSec.Probe\">\n<Super>%Persistent</Super>\n\
+               <Storage name=\"Default\">\n<Type>%Storage.Persistent</Type>\n\
+               <DataLocation>^ROUTINE</DataLocation>\n</Storage>\n</Class>\n</Export>\n";
+    assert_eq!(code(&check(xml, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn a_blocklisted_global_is_refused_as_the_servers_limit() {
+    for body in [
+        "<Global>^IadSecretX</Global>",
+        "<Global>IadSecretX</Global>",
+        "<Global>^IadX</Global>\n<Subscript name=\"1\">\n<DataAccess>^IadSecretY({L1})</DataAccess>\n</Subscript>",
+    ] {
+        let r = check(&udl_sql(body), &["^IadSecret*"]);
+        assert_eq!(code(&r), "SYSTEM_BLOCKLIST", "{body}: {r:?}");
+        assert_eq!(r.unwrap()["custom_pattern"], true, "{body}");
+    }
+    let text = udl_default("<DataLocation>^IadOk.D</DataLocation>").replace(
+        "Property Name",
+        "Parameter DEFAULTGLOBAL = \"^IadSecret\";\n\nProperty Name",
+    );
+    assert_eq!(code(&check(&text, &["^IadSecret*"])), "SYSTEM_BLOCKLIST");
+}
+
+#[test]
+fn ordinary_classes_pass() {
+    assert!(check(&udl_sql("<Global>^IadSm172Member</Global>\n<Subscript name=\"1\">\n<Expression>{ID}</Expression>\n</Subscript>"), &["^IadSecret*"]).is_none());
+    assert!(check(
+        &udl_default(
+            "<DataLocation>^IadSec.ProbeD</DataLocation>\n<IdLocation>^IadSec.ProbeD</IdLocation>"
+        ),
+        &[]
+    )
+    .is_none());
+    // A delimiter `"^"` is not a global.
+    assert!(check(&udl_sql("<Global>^IadX</Global>\n<Data name=\"S\">\n<Delimiter>\"^\"</Delimiter>\n<Piece>1</Piece>\n</Data>"), &[]).is_none());
+    // No storage block at all.
+    assert!(check(
+        "Class IadSec.Probe\n{\n\nClassMethod M()\n{\n w $O(^ROUTINE(\"\"))\n}\n\n}\n",
+        &[]
+    )
+    .is_none());
+}
+
+#[test]
+fn code_outside_the_storage_block_is_not_this_gates_business() {
+    // Method code is the code-edit and compile-time gates' to judge; this gate reads storage only,
+    // so a method after the storage block that names ^ROUTINE does not trip it.
+    let text = udl_default("<DataLocation>^IadSec.ProbeD</DataLocation>").replace(
+        "\n\n}\n",
+        "\n\nClassMethod Count() As %Integer\n{\n q $D(^ROUTINE)\n}\n\n}\n",
+    );
+    assert!(text.contains("ClassMethod Count"), "{text}");
+    assert!(check(&text, &[]).is_none(), "{text}");
+}
+
+#[test]
+fn only_class_documents_are_read() {
+    let mac = "ROUTINE Probe\n s x=$G(^ROUTINE(\"a\"))\n";
+    assert!(check_storage_globals(mac, "Probe.mac", &[], "s1").is_none());
+    assert_eq!(
+        code(&check_storage_globals(
+            &udl_sql("<Global>^ROUTINE</Global>"),
+            "IadSec.Probe.CLS",
+            &[],
+            "s1"
+        )),
+        "CODE_EDIT_BLOCKED"
+    );
+}
+
+#[test]
+fn default_global_is_read_with_the_suffixes_iris_adds() {
+    // IRIS lays default storage at DEFAULTGLOBAL plus `D`, `I` and `S`; `^SY` becomes `^SYS`.
+    let text = udl_default("<DataLocation>^IadOk.D</DataLocation>").replace(
+        "Property Name",
+        "Parameter DEFAULTGLOBAL = \"^SY\";\n\nProperty Name",
+    );
+    assert_eq!(code(&check(&text, &[])), "CODE_EDIT_BLOCKED");
+    let xml = "<?xml version=\"1.0\"?>\n<Export>\n<Class name=\"IadSec.Probe\">\n\
+               <Parameter name=\"DEFAULTGLOBAL\">\n<Default>^ROUTINE</Default>\n</Parameter>\n\
+               </Class>\n</Export>\n";
+    assert_eq!(code(&check(xml, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn a_stream_property_location_is_read() {
+    let text = udl_default("<DataLocation>^IadSec.ProbeD</DataLocation>").replace(
+        "Property Name As %String;",
+        "Property Body As %Stream.GlobalCharacter(LOCATION = \"^ROUTINE\");",
+    );
+    assert_eq!(code(&check(&text, &[])), "CODE_EDIT_BLOCKED");
+    let xml = "<?xml version=\"1.0\"?>\n<Export>\n<Class name=\"IadSec.Probe\">\n\
+               <Property name=\"Body\">\n<Type>%Stream.GlobalCharacter</Type>\n\
+               <Parameter name=\"LOCATION\" value=\"^IadSecretS\"/>\n</Property>\n\
+               </Class>\n</Export>\n";
+    assert_eq!(code(&check(xml, &["^IadSecret*"])), "SYSTEM_BLOCKLIST");
+}
+
+#[test]
+fn xml_escapes_and_cdata_do_not_hide_a_global() {
+    for body in [
+        "<Global>&#94;ROUTINE</Global>",
+        "<Global>R&#x4F;UTINE</Global>",
+        "<Global><![CDATA[^ROUTINE]]></Global>",
+        "<Global>^IadX</Global>\n<!-- } -->\n<Global>^rOBJ</Global>",
+    ] {
+        assert_eq!(
+            code(&check(&udl_sql(body), &[])),
+            "CODE_EDIT_BLOCKED",
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_global_named_through_indirection_is_refused() {
+    let r = check(&udl_sql("<Global>@gname</Global>"), &[]);
+    assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{r:?}");
+}
+
+#[test]
+fn an_unbalanced_brace_keeps_the_scan_going() {
+    // A `{` in map code that IRIS might count is read as still inside the block, so what follows
+    // the first closing brace is read too.
+    let text = udl_sql("<Global>^IadX</Global>\n<Data name=\"S\">\n<RetrievalCode> s x=\"{\" </RetrievalCode>\n</Data>")
+        .replacen("\n}\n\n}\n", "\n}\n<SQLMap name=\"M2\">\n<Global>^ROUTINE</Global>\n</SQLMap>\n}\n\n}\n", 1);
+    assert!(text.contains("M2"), "{text}");
+    assert_eq!(code(&check(&text, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn non_ascii_text_is_read_without_a_panic() {
+    let body = "<Global>^Iadé</Global>\n<Data name=\"S\">\n<RetrievalCode> s x=\"é&é;\" </RetrievalCode>\n</Data>";
+    assert!(check(&udl_sql(body), &[]).is_none());
+    assert_eq!(
+        code(&check(
+            &udl_sql(&format!("{body}\n<Global>^ROUTINE</Global>")),
+            &[]
+        )),
+        "CODE_EDIT_BLOCKED"
+    );
+}

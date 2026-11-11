@@ -81,7 +81,7 @@ const OBJECTSCRIPT_API_TOKENS: &[&str] = &[
 ///
 /// Exact names for the `^odd*` and `^r*` families, not prefixes: a prefix hides application
 /// globals that start the same way.
-const CODE_STORAGE_GLOBALS: &[&str] = &[
+pub(crate) const CODE_STORAGE_GLOBALS: &[&str] = &[
     "^%Dictionary*",
     "^oddDEF",
     "^oddEXT",
@@ -946,7 +946,7 @@ const ROUTINE_CALL_COMMANDS: &[&str] = &["DO", "D", "GOTO", "G", "JOB", "J"];
 /// - `label^routine` / `$$label^routine` — caret directly follows an identifier character.
 /// - `Do ^routine` / `Goto ^routine` / `Job ^routine` — caret is the argument of a command
 ///   that only ever takes a routine.
-fn extract_globals(code: &str) -> Vec<String> {
+pub(crate) fn extract_globals(code: &str) -> Vec<String> {
     let chars: Vec<char> = code.chars().collect();
     let n = chars.len();
     let mut out = Vec::new();

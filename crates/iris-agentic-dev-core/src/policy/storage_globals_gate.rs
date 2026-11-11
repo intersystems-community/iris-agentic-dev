@@ -1,0 +1,500 @@
+//! Storage-globals gate: a class written through `iris_doc` may not lay its storage over a global
+//! the other gates keep the agent away from.
+//!
+//! A class's storage decides which globals its SQL table reads and writes. Before this gate, a
+//! class whose SQL map named `<Global>^ROUTINE</Global>` compiled through `iris_doc`, and
+//! `iris_query` then read routine names out of `^ROUTINE` with no write tier at all, while
+//! `iris_execute` naming `^ROUTINE` is `CODE_EDIT_BLOCKED`. Without `READONLY`, the same class lets
+//! `iris_query` write into code storage under the write tier alone.
+//!
+//! What it reads, in a class document (UDL or class XML) only:
+//! - every `Storage` block: the value of each element that names a global (`Global`,
+//!   `DataLocation`, `IdLocation`, `IndexLocation`, `StreamLocation`, `CounterLocation`) and every
+//!   `^name` anywhere in the block, which covers subscripts, `DataAccess`, `RetrievalCode` and
+//!   `SqlIdExpression`. CDATA is unwrapped and XML character references are decoded first.
+//! - `Parameter DEFAULTGLOBAL`, with the `D`, `I` and `S` suffixes IRIS adds for default storage.
+//! - a `LOCATION` parameter on a property type (`%Stream.GlobalCharacter(LOCATION = "^X")`).
+//!
+//! Each name is refused if it is a code-storage global (the code-edit gate's own list, a fixed
+//! rule) or on the system or the server's blocklist. A storage global named through indirection
+//! (`@`) is refused, because nothing here can say which global it is.
+//!
+//! The check is lexical, like the code-edit gate. Map code that builds a global name at run time
+//! (`Xecute`, concatenation under `@`) gets past it; the boundary that holds is the service
+//! account. Method code is not read here: the code-edit and compile-time gates judge code.
+
+use crate::policy::code_edit_gate::{extract_globals, CODE_STORAGE_GLOBALS};
+use crate::policy::patterns::first_match;
+use crate::policy::system_blocklist_gate::check_system_blocklist;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+/// Elements whose whole value is a global reference, compared without case.
+const GLOBAL_TAGS: &[&str] = &[
+    "Global",
+    "IdLocation",
+    "DataLocation",
+    "IndexLocation",
+    "StreamLocation",
+    "CounterLocation",
+];
+
+/// Suffixes IRIS appends to `DEFAULTGLOBAL` for data, index and stream locations.
+const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S"];
+
+/// Refuse a class document whose storage names a code-storage or blocklisted global.
+///
+/// `blocklist` is the target server's `global_blocklist`. Returns the refusal body, or `None` when
+/// the document is not a class or names no such global.
+pub fn check_storage_globals(
+    content: &str,
+    doc_name: &str,
+    blocklist: &[String],
+    server: &str,
+) -> Option<Value> {
+    if !doc_name.to_ascii_lowercase().ends_with(".cls") {
+        return None;
+    }
+    named_globals(content)
+        .into_iter()
+        .find_map(|(source, raw)| judge(&source, &raw, blocklist, server, doc_name))
+}
+
+/// `(where, reference)` for every global the class names in storage, `DEFAULTGLOBAL` and stream
+/// `LOCATION` parameters.
+fn named_globals(content: &str) -> Vec<(String, String)> {
+    let (regions, params) = if looks_like_class_xml(content) {
+        (xml_storage_regions(content), xml_parameters(content))
+    } else {
+        (udl_storage_regions(content), udl_parameters(content))
+    };
+    let mut out = Vec::new();
+    for region in regions {
+        let decoded = decode_xml_text(region);
+        out.extend(global_tag_values(&decoded));
+        out.extend(
+            extract_globals(&decoded)
+                .into_iter()
+                .map(|name| ("Storage".to_string(), format!("^{name}"))),
+        );
+    }
+    for (param, value) in params {
+        let value = decode_xml_text(&value);
+        let value = value.trim();
+        if param.eq_ignore_ascii_case("DEFAULTGLOBAL") {
+            for suffix in DEFAULT_GLOBAL_SUFFIXES {
+                out.push((param.clone(), format!("{value}{suffix}")));
+            }
+        } else {
+            out.push((param, value.to_string()));
+        }
+    }
+    out
+}
+
+/// The refusal for one reference, if it earns one.
+fn judge(
+    source: &str,
+    raw: &str,
+    blocklist: &[String],
+    server: &str,
+    doc_name: &str,
+) -> Option<Value> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.contains('@') {
+        return Some(refusal(
+            source,
+            raw,
+            "@",
+            server,
+            doc_name,
+            "names its global through indirection, so the global it reaches cannot be checked",
+        ));
+    }
+    let reference = if raw.starts_with('^') {
+        raw.to_string()
+    } else {
+        format!("^{raw}")
+    };
+    for name in extract_globals(&reference) {
+        let caret = format!("^{name}");
+        if let Some(pattern) = first_match(&caret, CODE_STORAGE_GLOBALS) {
+            return Some(refusal(
+                source,
+                &caret,
+                pattern,
+                server,
+                doc_name,
+                "holds class or routine code or system configuration",
+            ));
+        }
+        if let Some(mut body) = check_system_blocklist(&name, blocklist, &[], false, server) {
+            body["document"] = json!(doc_name);
+            body["storage_source"] = json!(source);
+            return Some(body);
+        }
+    }
+    None
+}
+
+fn refusal(
+    source: &str,
+    global: &str,
+    matched: &str,
+    server: &str,
+    doc_name: &str,
+    why: &str,
+) -> Value {
+    json!({
+        "success": false,
+        "error_code": "CODE_EDIT_BLOCKED",
+        "code_edit_blocked": true,
+        "server_name": server,
+        "document": doc_name,
+        "storage_source": source,
+        "global": global,
+        "matched": matched,
+        "message": format!(
+            "Document '{doc_name}' lays its storage over {global} ({source}), which {why}. A \
+             class's storage decides which globals its SQL table reads and writes, so a class \
+             written through iad may not name a global the code-edit gate keeps the agent away \
+             from. Nothing was written."
+        ),
+        "remediation": "Give the class its own globals: drop the Storage block and let the \
+                        compile generate one, or name an application global.",
+    })
+}
+
+// ── Locating storage ─────────────────────────────────────────────────────
+
+fn regex(slot: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+    slot.get_or_init(|| Regex::new(pattern).expect("static regex"))
+}
+
+/// Class XML begins with an XML declaration or an `<Export>` root.
+fn looks_like_class_xml(content: &str) -> bool {
+    let head = content.trim_start().to_ascii_lowercase();
+    head.starts_with("<?xml") || head.starts_with("<export")
+}
+
+/// The body of each UDL `Storage <name> { ... }` block.
+///
+/// The block ends at the later of two readings of its closing brace: the first `}` outside any
+/// XML element, CDATA section, comment or processing instruction, and the `}` that balances a
+/// plain count of every brace. Where the two disagree, the longer region is read; a block that
+/// never closes is read to the end of the document. Over-reading is the safe side.
+fn udl_storage_regions(content: &str) -> Vec<&str> {
+    static HEADER: OnceLock<Regex> = OnceLock::new();
+    let header = regex(&HEADER, r"(?im)^[ \t]*storage[ \t]+[^\s{]+[^\r\n{]*\s*\{");
+    header
+        .find_iter(content)
+        .map(|m| {
+            let body = &content[m.end()..];
+            &body[..udl_block_end(body)]
+        })
+        .collect()
+}
+
+/// Byte length of a storage body that starts just after its opening brace.
+fn udl_block_end(body: &str) -> usize {
+    match (plain_close(body), xml_close(body)) {
+        (Some(p), Some(x)) => p.max(x),
+        _ => body.len(),
+    }
+}
+
+/// The `}` that balances a count of every brace in `body`, opening brace already counted.
+fn plain_close(body: &str) -> Option<usize> {
+    let mut open: i64 = 1;
+    for (i, b) in body.bytes().enumerate() {
+        match b {
+            b'{' => open += 1,
+            b'}' => {
+                open -= 1;
+                if open == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The first `}` outside every XML element, CDATA section, comment and processing instruction.
+/// `None` when the markup is malformed (a stray end tag, markup that never ends) or no such brace
+/// exists.
+fn xml_close(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut depth: i64 = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        // Markup starts at an ASCII `<`, so `i` is a char boundary whenever it is sliced.
+        let markup = if bytes[i] == b'<' {
+            skip_markup(body, i)
+        } else {
+            None
+        };
+        match markup {
+            Some(Markup::Skip(to)) => i = to,
+            Some(Markup::Open(to)) => {
+                depth += 1;
+                i = to;
+            }
+            Some(Markup::Close(to)) => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+                i = to;
+            }
+            Some(Markup::Unterminated) => return None,
+            None if bytes[i] == b'}' && depth == 0 => return Some(i),
+            None => i += 1,
+        }
+    }
+    None
+}
+
+enum Markup {
+    /// A comment, CDATA section, processing instruction, declaration or self-closing tag; resume
+    /// at the offset.
+    Skip(usize),
+    /// A start tag; resume at the offset.
+    Open(usize),
+    /// An end tag; resume at the offset.
+    Close(usize),
+    /// Markup that never ends.
+    Unterminated,
+}
+
+/// What markup starts at `i`, if any.
+fn skip_markup(text: &str, i: usize) -> Option<Markup> {
+    let rest = &text[i..];
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let until = |open: usize, close: &str| match rest[open..].find(close) {
+        Some(k) => Markup::Skip(i + open + k + close.len()),
+        None => Markup::Unterminated,
+    };
+    if rest.starts_with("<!--") {
+        return Some(until(4, "-->"));
+    }
+    if rest.starts_with("<![CDATA[") {
+        return Some(until(9, "]]>"));
+    }
+    if rest.starts_with("<?") {
+        return Some(until(2, "?>"));
+    }
+    if rest.starts_with("<!") {
+        return Some(until(2, ">"));
+    }
+    let close = rest.starts_with("</");
+    let name_at = if close { 2 } else { 1 };
+    if !rest[name_at..]
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '%')
+    {
+        // `<` not starting a tag (`x<3` in map code) is text.
+        return None;
+    }
+    // Walk to the tag's `>`, stepping over quoted attribute values.
+    let bytes = rest.as_bytes();
+    let mut j = name_at;
+    let mut quote = None;
+    while j < bytes.len() {
+        match (quote, bytes[j]) {
+            (Some(q), b) if b == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"') | (None, b'\'') => quote = Some(bytes[j]),
+            (None, b'>') => {
+                let to = i + j + 1;
+                return Some(if close {
+                    Markup::Close(to)
+                } else if bytes[j - 1] == b'/' {
+                    Markup::Skip(to)
+                } else {
+                    Markup::Open(to)
+                });
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    Some(Markup::Unterminated)
+}
+
+/// Each `<Storage ...> ... </Storage>` element of a class XML document. The end is the first
+/// `</Storage` outside CDATA and comments; an element that never closes runs to the end.
+fn xml_storage_regions(content: &str) -> Vec<&str> {
+    static OPEN: OnceLock<Regex> = OnceLock::new();
+    let open = regex(&OPEN, r"(?i)<Storage\b[^>]*>");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(m) = open.find_at(content, from) {
+        let body = &content[m.end()..];
+        let end = xml_element_end(body, "</storage");
+        out.push(&body[..end]);
+        from = m.end() + end;
+    }
+    out
+}
+
+/// Offset of `closer` (lowercase) in `body`, outside CDATA and comments, or the end of `body`.
+fn xml_element_end(body: &str, closer: &str) -> usize {
+    let lower = body.to_ascii_lowercase();
+    let mut i = 0;
+    while i < body.len() {
+        if lower[i..].starts_with(closer) {
+            return i;
+        }
+        if body[i..].starts_with("<![CDATA[") || body[i..].starts_with("<!--") {
+            match skip_markup(body, i) {
+                Some(Markup::Skip(to)) => {
+                    i = to;
+                    continue;
+                }
+                _ => return body.len(),
+            }
+        }
+        i += body[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    body.len()
+}
+
+// ── Reading values ───────────────────────────────────────────────────────
+
+/// The text of an XML fragment as a parser would see it: CDATA unwrapped, comments dropped,
+/// character and the five predefined entity references decoded. Tags are kept.
+fn decode_xml_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if let Some(inner) = rest.strip_prefix("<![CDATA[") {
+            let (cdata, used) = until_close(inner, "]]>");
+            out.push_str(cdata);
+            i += "<![CDATA[".len() + used;
+            continue;
+        }
+        if let Some(inner) = rest.strip_prefix("<!--") {
+            let (_, used) = until_close(inner, "-->");
+            i += "<!--".len() + used;
+            continue;
+        }
+        if rest.starts_with('&') {
+            if let Some((ch, len)) = entity(rest) {
+                out.push(ch);
+                i += len;
+                continue;
+            }
+        }
+        let c = rest.chars().next().expect("non-empty");
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
+/// The text of `inner` before `close`, and the bytes it takes up with `close` included. A `close`
+/// that never comes takes all of `inner`.
+fn until_close<'a>(inner: &'a str, close: &str) -> (&'a str, usize) {
+    match inner.find(close) {
+        Some(k) => (&inner[..k], k + close.len()),
+        None => (inner, inner.len()),
+    }
+}
+
+/// The character an entity reference at the start of `s` stands for, and its length.
+fn entity(s: &str) -> Option<(char, usize)> {
+    let end = s.bytes().take(12).position(|b| b == b';')?;
+    let name = &s[1..end];
+    let ch = match name {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        _ => {
+            let num = name.strip_prefix('#')?;
+            let code = match num.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => num.parse().ok()?,
+            };
+            char::from_u32(code)?
+        }
+    };
+    Some((ch, end + 1))
+}
+
+/// `(tag, value)` for each [`GLOBAL_TAGS`] element in decoded storage text.
+fn global_tag_values(decoded: &str) -> Vec<(String, String)> {
+    static TAG: OnceLock<Regex> = OnceLock::new();
+    let tag = regex(&TAG, r"(?is)<\s*([A-Za-z]+)\b[^>]*>([^<]*)<\s*/");
+    tag.captures_iter(decoded)
+        .filter(|c| GLOBAL_TAGS.iter().any(|t| t.eq_ignore_ascii_case(&c[1])))
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+        .collect()
+}
+
+/// `DEFAULTGLOBAL` and `LOCATION` values in a UDL class.
+fn udl_parameters(content: &str) -> Vec<(String, String)> {
+    static DEFAULT: OnceLock<Regex> = OnceLock::new();
+    static LOCATION: OnceLock<Regex> = OnceLock::new();
+    let default = regex(
+        &DEFAULT,
+        r#"(?im)^[ \t]*parameter[ \t]+(DEFAULTGLOBAL)\b[^=\r\n]*=\s*(?:"([^"]*)"|([^;\s\[]+))"#,
+    );
+    let location = regex(
+        &LOCATION,
+        r#"(?i)\b(LOCATION)\s*=\s*(?:"([^"]*)"|([^,)\s]+))"#,
+    );
+    let mut out = Vec::new();
+    for re in [default, location] {
+        for c in re.captures_iter(content) {
+            let value = c.get(2).or_else(|| c.get(3)).map_or("", |m| m.as_str());
+            out.push((c[1].to_ascii_uppercase(), value.to_string()));
+        }
+    }
+    out
+}
+
+/// `DEFAULTGLOBAL` and `LOCATION` values in a class XML document: a parameter's `<Default>` or
+/// its `value` attribute.
+fn xml_parameters(content: &str) -> Vec<(String, String)> {
+    static PARAM: OnceLock<Regex> = OnceLock::new();
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    static DEFAULT: OnceLock<Regex> = OnceLock::new();
+    let param = regex(
+        &PARAM,
+        r#"(?is)<Parameter\b[^>]*\bname\s*=\s*["'](DEFAULTGLOBAL|LOCATION)["'][^>]*>"#,
+    );
+    let value = regex(
+        &VALUE,
+        r#"(?is)\bvalue\s*=\s*"([^"]*)"|\bvalue\s*=\s*'([^']*)'"#,
+    );
+    let default = regex(&DEFAULT, r"(?is)<Default>(.*?)</Default>");
+    let mut out = Vec::new();
+    for c in param.captures_iter(content) {
+        let name = c[1].to_ascii_uppercase();
+        let open = c.get(0).expect("match");
+        if let Some(v) = value.captures(open.as_str()) {
+            let v = v.get(1).or_else(|| v.get(2)).map_or("", |m| m.as_str());
+            out.push((name.clone(), v.to_string()));
+        }
+        if !open.as_str().ends_with("/>") {
+            let body = &content[open.end()..];
+            let body = &body[..xml_element_end(body, "</parameter")];
+            for d in default.captures_iter(body) {
+                out.push((name.clone(), d[1].to_string()));
+            }
+        }
+    }
+    out
+}

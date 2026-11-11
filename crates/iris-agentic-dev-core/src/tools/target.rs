@@ -218,6 +218,22 @@ pub fn compile_gate() -> Result<CompileGate, McpError> {
         .map_err(|_| not_resolved())
 }
 
+/// The storage-globals gate on a class document about to be written, judged against the target's
+/// blocklist. A fixed rule for code-storage globals, so it runs whatever the compile-time gate's
+/// switch says. Fails closed outside a pipeline scope.
+pub fn storage_globals_refusal(doc: &str, content: &str) -> Result<Option<Value>, McpError> {
+    CALL_TARGET
+        .try_with(|t| {
+            crate::policy::storage_globals_gate::check_storage_globals(
+                content,
+                doc,
+                &t.primary.effective.global_blocklist.value,
+                &t.primary.key,
+            )
+        })
+        .map_err(|_| not_resolved())
+}
+
 /// The error a handler sees when it reads its target outside a pipeline scope.
 fn not_resolved() -> McpError {
     McpError::internal_error(
