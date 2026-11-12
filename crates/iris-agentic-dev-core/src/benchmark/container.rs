@@ -33,6 +33,18 @@ pub async fn write_and_compile(
     doc_name: &str,
     content: &str,
 ) -> anyhow::Result<Vec<String>> {
+    // The fixed rule of `iris_doc`'s write point, for the one write that bypasses the pipeline:
+    // no class lays its storage over a code-storage global. There is no server policy here, so
+    // only the fixed rule applies; the `benchmark` command goes through the pipeline instead.
+    if let Some(body) =
+        crate::policy::storage_globals_gate::check_storage_globals(content, doc_name, &[], "")
+    {
+        anyhow::bail!(
+            "{}: {}",
+            body["error_code"].as_str().unwrap_or("CODE_EDIT_BLOCKED"),
+            body["error"].as_str().unwrap_or("refused")
+        );
+    }
     let put_url = iris.versioned_ns_url(
         namespace,
         &format!("/doc/{}?ignoreConflict=1", urlencoding::encode(doc_name)),

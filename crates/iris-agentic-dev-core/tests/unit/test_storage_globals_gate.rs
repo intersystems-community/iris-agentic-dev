@@ -244,3 +244,37 @@ fn non_ascii_text_is_read_without_a_panic() {
         "CODE_EDIT_BLOCKED"
     );
 }
+
+/// The benchmark's raw write (`benchmark::container::write_and_compile`, behind `Direct`) refuses
+/// a class over a code-storage global before any request. The connection points at a closed
+/// port, so a refused class fails with the gate's code and an allowed one fails on the
+/// connection: the check runs first, with no IRIS involved.
+#[tokio::test]
+async fn test_storage_globals_gate_benchmark_raw_write_refuses_before_sending() {
+    use iris_agentic_dev_core::benchmark::container::write_and_compile;
+    use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
+    let conn = IrisConnection::new(
+        "http://127.0.0.1:9".to_string(),
+        "USER",
+        "_SYSTEM",
+        "SYS",
+        DiscoverySource::ExplicitFlag,
+    );
+    let client = conn
+        .client(iris_agentic_dev_core::iris::http::ClientKind::Call)
+        .expect("client");
+    let routine = udl_sql("<Global>^ROUTINE</Global>\n<Subscript name=\"1\">\n<Expression>{Name}</Expression>\n</Subscript>");
+    let err = write_and_compile(&conn, &client, "USER", DOC, &routine)
+        .await
+        .expect_err("a class over ^ROUTINE");
+    assert!(err.to_string().contains("CODE_EDIT_BLOCKED"), "{err}");
+
+    let fine = udl_sql("<Global>^IadSecFine</Global>\n<Subscript name=\"1\">\n<Expression>{Name}</Expression>\n</Subscript>");
+    let err = write_and_compile(&conn, &client, "USER", DOC, &fine)
+        .await
+        .expect_err("nothing listens on port 9");
+    assert!(
+        !err.to_string().contains("CODE_EDIT_BLOCKED"),
+        "an allowed class was refused: {err}"
+    );
+}
