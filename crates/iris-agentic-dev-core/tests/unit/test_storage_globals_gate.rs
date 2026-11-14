@@ -268,6 +268,8 @@ async fn test_storage_globals_gate_benchmark_raw_write_refuses_before_sending() 
         .await
         .expect_err("a class over ^ROUTINE");
     assert!(err.to_string().contains("CODE_EDIT_BLOCKED"), "{err}");
+    // The reason, not a bare "refused": the body's `message` names the global.
+    assert!(err.to_string().contains("^ROUTINE"), "{err}");
 
     let fine = udl_sql("<Global>^IadSecFine</Global>\n<Subscript name=\"1\">\n<Expression>{Name}</Expression>\n</Subscript>");
     let err = write_and_compile(&conn, &client, "USER", DOC, &fine)
@@ -277,4 +279,83 @@ async fn test_storage_globals_gate_benchmark_raw_write_refuses_before_sending() 
         !err.to_string().contains("CODE_EDIT_BLOCKED"),
         "an allowed class was refused: {err}"
     );
+}
+
+#[test]
+fn a_doubled_quote_inside_a_parameter_value_does_not_end_it() {
+    // ObjectScript writes a quote inside a string as `""`. A pattern that stopped at the first
+    // `"` read `LOCATION = "^|""%SYS""|ROUTINE"` as `^|` and passed the class (review 2026-11-14).
+    let location = udl_default("<DataLocation>^IadSec.ProbeD</DataLocation>").replace(
+        "Property Name As %String;",
+        "Property Body As %Stream.GlobalCharacter(LOCATION = \"^|\"\"%SYS\"\"|ROUTINE\");",
+    );
+    let r = check(&location, &[]);
+    assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{r:?}");
+    assert_eq!(r.as_ref().unwrap()["global"], "^ROUTINE", "{r:?}");
+    let default = udl_default("<DataLocation>^IadOk.D</DataLocation>").replace(
+        "Property Name",
+        "Parameter DEFAULTGLOBAL = \"^|\"\"%SYS\"\"|ROUTINE\";\n\nProperty Name",
+    );
+    assert_eq!(code(&check(&default, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn class_xml_after_a_byte_order_mark_or_a_comment_is_still_read() {
+    let body = "<Export generator=\"IRIS\">\n<Class name=\"IadSec.Probe\">\n\
+                <Storage name=\"S\">\n<Type>%Storage.SQL</Type>\n<SQLMap name=\"Master\">\n\
+                <Global>^ROUTINE</Global>\n</SQLMap>\n</Storage>\n</Class>\n</Export>\n";
+    for head in [
+        "\u{feff}",
+        "<!-- exported -->\n",
+        "\u{feff}<!-- x -->\n<?xml version=\"1.0\"?>\n",
+    ] {
+        let r = check(&format!("{head}{body}"), &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{head:?}: {r:?}");
+    }
+}
+
+#[test]
+fn a_parameter_computed_at_compile_time_is_refused_as_unchecked() {
+    // A braced value is an expression IRIS evaluates when it compiles: `{"^ROU"_"TINE"}` names a
+    // global this lexical gate cannot see, so it is refused like `@`.
+    for param in [
+        "Parameter DEFAULTGLOBAL = {\"^ROU\"_\"TINE\"};",
+        "Parameter DEFAULTGLOBAL = { \"^IadOk\" };",
+    ] {
+        let text = udl_default("<DataLocation>^IadOk.D</DataLocation>")
+            .replace("Property Name", &format!("{param}\n\nProperty Name"));
+        let r = check(&text, &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{param}: {r:?}");
+        assert!(
+            r.as_ref().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("cannot be checked"),
+            "{r:?}"
+        );
+    }
+    let location = udl_default("<DataLocation>^IadSec.ProbeD</DataLocation>").replace(
+        "Property Name As %String;",
+        "Property Body As %Stream.GlobalCharacter(LOCATION = {\"^ROU\"_\"TINE\"});",
+    );
+    assert_eq!(code(&check(&location, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn a_parameter_whose_equals_sign_is_on_the_next_line_is_read() {
+    let text = udl_default("<DataLocation>^IadOk.D</DataLocation>").replace(
+        "Property Name",
+        "Parameter DEFAULTGLOBAL\n  = \"^ROUTINE\";\n\nProperty Name",
+    );
+    assert_eq!(code(&check(&text, &[])), "CODE_EDIT_BLOCKED");
+}
+
+#[test]
+fn an_application_global_with_quotes_in_its_subscript_still_passes() {
+    // Unescaping `""` must not make an ordinary global look like code storage.
+    let text = udl_default("<DataLocation>^IadSec.ProbeD</DataLocation>").replace(
+        "Property Name As %String;",
+        "Property Body As %Stream.GlobalCharacter(LOCATION = \"^IadSec.Notes(\"\"body\"\")\");",
+    );
+    assert_eq!(code(&check(&text, &[])), "<passed>");
 }

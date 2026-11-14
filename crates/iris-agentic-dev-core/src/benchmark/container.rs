@@ -42,7 +42,10 @@ pub async fn write_and_compile(
         anyhow::bail!(
             "{}: {}",
             body["error_code"].as_str().unwrap_or("CODE_EDIT_BLOCKED"),
-            body["error"].as_str().unwrap_or("refused")
+            body["message"]
+                .as_str()
+                .or_else(|| body["error"].as_str())
+                .unwrap_or("refused")
         );
     }
     let put_url = iris.versioned_ns_url(

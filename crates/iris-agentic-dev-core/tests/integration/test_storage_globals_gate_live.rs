@@ -188,3 +188,92 @@ fn the_same_class_over_an_application_global_is_written_and_compiles() {
     );
     delete(&mut mcp, name);
 }
+
+/// `iris_compile` of a local file uploads it first. The same class is refused before that upload,
+/// so it never reaches IRIS (a path the gate covers that `iris_doc` put does not).
+#[test]
+#[ignore]
+fn iris_compile_of_a_local_file_over_routine_is_refused_before_upload() {
+    let Some(_bin) = require_iad_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let proj = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(
+        proj.join("IadSecLive.CompileMap.cls"),
+        routine_map("IadSecLive.CompileMap", "^ROUTINE"),
+    )
+    .unwrap();
+    let mut mcp = McpSession::start_in(Some(&proj), &open_gates());
+    let name = "IadSecLive.CompileMap.cls";
+    assert_never_written(&mut mcp, name);
+
+    let answer = mcp.call(
+        "iris_compile",
+        &serde_json::json!({"target": "./IadSecLive.CompileMap.cls"}),
+    );
+    let refused = payload(&answer);
+    assert_eq!(refused["error_code"], "CODE_EDIT_BLOCKED", "{refused}");
+    assert_eq!(refused["global"], "^ROUTINE", "{refused}");
+    assert_never_written(&mut mcp, name);
+}
+
+/// A stream `LOCATION` written with ObjectScript's doubled quotes, `"^|""%SYS""|ROUTINE"`, names
+/// `^ROUTINE` in %SYS. The gate had read it as `^|` and let the class through (review
+/// 2026-11-14); it is refused and never written.
+#[test]
+#[ignore]
+fn a_doubled_quote_location_into_sys_routine_is_refused_and_never_written() {
+    let Some(_bin) = require_iad_binary() else {
+        return;
+    };
+    let mut mcp = McpSession::start(&open_gates());
+    let name = "IadSecLive.QuoteMap.cls";
+    assert_never_written(&mut mcp, name);
+    let text = "Class IadSecLive.QuoteMap Extends %Persistent\n{\n\n\
+                Property Body As %Stream.GlobalCharacter(LOCATION = \"^|\"\"%SYS\"\"|ROUTINE\");\n\n}\n";
+    let (refused, is_error) = put(&mut mcp, name, text);
+    assert_eq!(refused["error_code"], "CODE_EDIT_BLOCKED", "{refused}");
+    assert_eq!(refused["global"], "^ROUTINE", "{refused}");
+    assert!(is_error, "{refused}");
+    assert_never_written(&mut mcp, name);
+}
+
+/// A line edit stores the whole edited class, so it is judged as a put: appending a stream
+/// property over `^ROUTINE` to a class that was fine is refused, and the class keeps its text.
+#[test]
+#[ignore]
+fn a_line_insert_that_adds_storage_over_routine_is_refused() {
+    let Some(_bin) = require_iad_binary() else {
+        return;
+    };
+    let mut mcp = McpSession::start(&open_gates());
+    let name = "IadSecLive.InsertMap.cls";
+    delete(&mut mcp, name);
+    let base = "Class IadSecLive.InsertMap Extends %RegisteredObject\n{\n\nProperty Name As %String;\n\n}\n";
+    let (written, is_error) = put(&mut mcp, name, base);
+    assert!(!is_error && written["success"] == true, "{written}");
+    let before = payload(&mcp.call(
+        "iris_doc",
+        &serde_json::json!({"mode": "get", "name": name}),
+    ));
+
+    let answer = mcp.call(
+        "iris_doc",
+        &serde_json::json!({"mode": "insert", "name": name, "line": 5, "expected": "",
+                             "content": "Property Body As %Stream.GlobalCharacter(LOCATION = \"^ROUTINE\");\n"}),
+    );
+    let refused = payload(&answer);
+    let after = payload(&mcp.call(
+        "iris_doc",
+        &serde_json::json!({"mode": "get", "name": name}),
+    ));
+    delete(&mut mcp, name);
+
+    assert_eq!(refused["error_code"], "CODE_EDIT_BLOCKED", "{refused}");
+    assert_eq!(refused["global"], "^ROUTINE", "{refused}");
+    assert_eq!(
+        after["content"], before["content"],
+        "the class changed: {after}"
+    );
+}

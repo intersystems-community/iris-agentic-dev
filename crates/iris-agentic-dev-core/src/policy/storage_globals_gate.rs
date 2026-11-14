@@ -15,9 +15,14 @@
 //! - `Parameter DEFAULTGLOBAL`, with the `D`, `I` and `S` suffixes IRIS adds for default storage.
 //! - a `LOCATION` parameter on a property type (`%Stream.GlobalCharacter(LOCATION = "^X")`).
 //!
+//! Both readers run on every class document, whatever its first characters (class XML can start
+//! with a byte-order mark or a comment). A parameter's string value runs to its closing quote with
+//! ObjectScript's doubled `""` inside it, and is unescaped before it is judged.
+//!
 //! Each name is refused if it is a code-storage global (the code-edit gate's own list, a fixed
 //! rule) or on the system or the server's blocklist. A storage global named through indirection
-//! (`@`) is refused, because nothing here can say which global it is.
+//! (`@`), or a parameter given as a braced compile-time expression (`{"^ROU"_"TINE"}`), is
+//! refused, because nothing here can say which global it is.
 //!
 //! The check is lexical, like the code-edit gate. Map code that builds a global name at run time
 //! (`Xecute`, concatenation under `@`) gets past it; the boundary that holds is the service
@@ -64,11 +69,13 @@ pub fn check_storage_globals(
 /// `(where, reference)` for every global the class names in storage, `DEFAULTGLOBAL` and stream
 /// `LOCATION` parameters.
 fn named_globals(content: &str) -> Vec<(String, String)> {
-    let (regions, params) = if looks_like_class_xml(content) {
-        (xml_storage_regions(content), xml_parameters(content))
-    } else {
-        (udl_storage_regions(content), udl_parameters(content))
-    };
+    // Both readers, always. Telling class XML from UDL by its first characters let XML behind a
+    // byte-order mark or a comment go to the UDL reader, which found no storage in it. Each reader
+    // finds nothing in the other form, so the union over-reads, which is the safe side.
+    let mut regions = xml_storage_regions(content);
+    regions.extend(udl_storage_regions(content));
+    let mut params = xml_parameters(content);
+    params.extend(udl_parameters(content));
     let mut out = Vec::new();
     for region in regions {
         let decoded = decode_xml_text(region);
@@ -104,6 +111,17 @@ fn judge(
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
+    }
+    if raw.starts_with('{') {
+        return Some(refusal(
+            source,
+            raw,
+            "{",
+            server,
+            doc_name,
+            "is an expression IRIS evaluates when it compiles, so the global it names cannot be \
+             checked",
+        ));
     }
     if raw.contains('@') {
         return Some(refusal(
@@ -173,12 +191,6 @@ fn refusal(
 
 fn regex(slot: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     slot.get_or_init(|| Regex::new(pattern).expect("static regex"))
-}
-
-/// Class XML begins with an XML declaration or an `<Export>` root.
-fn looks_like_class_xml(content: &str) -> bool {
-    let head = content.trim_start().to_ascii_lowercase();
-    head.starts_with("<?xml") || head.starts_with("<export")
 }
 
 /// The body of each UDL `Storage <name> { ... }` block.
@@ -447,19 +459,27 @@ fn global_tag_values(decoded: &str) -> Vec<(String, String)> {
 fn udl_parameters(content: &str) -> Vec<(String, String)> {
     static DEFAULT: OnceLock<Regex> = OnceLock::new();
     static LOCATION: OnceLock<Regex> = OnceLock::new();
+    // A string value runs to its closing quote, with ObjectScript's doubled `""` inside it; a
+    // braced value is a compile-time expression, read whole so `judge` refuses it. The `=` may
+    // follow a line break.
     let default = regex(
         &DEFAULT,
-        r#"(?im)^[ \t]*parameter[ \t]+(DEFAULTGLOBAL)\b[^=\r\n]*=\s*(?:"([^"]*)"|([^;\s\[]+))"#,
+        r#"(?im)^[ \t]*parameter[ \t]+(DEFAULTGLOBAL)\b[^=;{]*=\s*(?:"((?:[^"]|"")*)"|(\{[^}]*\}?)|([^;\s\[]+))"#,
     );
     let location = regex(
         &LOCATION,
-        r#"(?i)\b(LOCATION)\s*=\s*(?:"([^"]*)"|([^,)\s]+))"#,
+        r#"(?i)\b(LOCATION)\s*=\s*(?:"((?:[^"]|"")*)"|(\{[^}]*\}?)|([^,)\s]+))"#,
     );
     let mut out = Vec::new();
     for re in [default, location] {
         for c in re.captures_iter(content) {
-            let value = c.get(2).or_else(|| c.get(3)).map_or("", |m| m.as_str());
-            out.push((c[1].to_ascii_uppercase(), value.to_string()));
+            let value = match (c.get(2), c.get(3), c.get(4)) {
+                (Some(quoted), _, _) => quoted.as_str().replace("\"\"", "\""),
+                (None, Some(braced), _) => braced.as_str().to_string(),
+                (None, None, Some(bare)) => bare.as_str().to_string(),
+                (None, None, None) => String::new(),
+            };
+            out.push((c[1].to_ascii_uppercase(), value));
         }
     }
     out

@@ -4350,12 +4350,11 @@ impl IrisTools {
                 // SetTextFromString NULL namespace bug).
                 let put_body: serde_json::Value =
                     crate::iris::http::json_or_default(put_resp).await;
-                if let Some(errs) = put_body["status"]["errors"].as_array() {
-                    if !errs.is_empty() {
-                        let msg = errs[0]["error"].as_str().unwrap_or("Upload failed");
-                        self.record_call("iris_compile", false);
-                        return err_json("UPLOAD_FAILED", msg);
-                    }
+                // Both places IRIS reports a failed upload: `status.errors`, and `result.status`
+                // on a 200 with empty errors (2026.2), as `iris_doc` reads them.
+                if let Some(msg) = crate::iris::connection::check_atelier_put_errors(&put_body) {
+                    self.record_call("iris_compile", false);
+                    return err_json("UPLOAD_FAILED", &msg);
                 }
                 // The upload put the class in the dictionary, so its `Extends` is now readable
                 // there. A superclass IRIS would compile with it is refused (FR-015a); the class
