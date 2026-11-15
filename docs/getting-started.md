@@ -62,8 +62,18 @@ iris-agentic-dev --version
 iris-agentic-dev 1.4.2
 ```
 
-Linux, direct download and Windows are in the README's [Install](../README.md#install) section.
-One binary, no runtime, no Python or Node.
+On Windows, once the winget package is accepted:
+
+```powershell
+winget install InterSystemsCommunity.IrisAgenticDev
+iris-agentic-dev --version
+```
+
+The package is still waiting for review in Microsoft's winget repository. Until it is accepted,
+`winget` answers "No package found", and the README's manual Windows install is the way in.
+
+Linux, direct download and the manual Windows install are in the README's
+[Install](../README.md#install) section. One binary, no runtime, no Python or Node.
 
 Now list the tools:
 

@@ -273,6 +273,100 @@ def test_submit_script_is_strict_bash():
     assert _script().splitlines()[1].strip() == "set -euo pipefail"
 
 
+# ── The script's exits, run (review since v1.7.1: they were only grepped for) ──
+#
+# A stand-in `gh` on PATH answers each subcommand the script calls; anything else exits 99 and
+# says so, so a test also proves nothing ran past the step that failed. No network.
+
+_FAKE_GH = r"""#!/usr/bin/env bash
+case "$1 $2" in
+  "release view") [ "$FAKE" = no-release ] && exit 1; echo "2026-11-01T00:00:00Z" ;;
+  "release download")
+    dir=""
+    while [ $# -gt 0 ]; do [ "$1" = -D ] && dir="$2"; shift; done
+    printf 'exe-bytes' > "$dir/iris-agentic-dev-windows-x86_64.exe"
+    case "$FAKE" in
+      no-line) printf '%064d  other.exe\n' 0 > "$dir/SHA256SUMS" ;;
+      mismatch) printf '%064d  iris-agentic-dev-windows-x86_64.exe\n' 0 > "$dir/SHA256SUMS" ;;
+      *) (cd "$dir" && shasum -a 256 iris-agentic-dev-windows-x86_64.exe > SHA256SUMS) ;;
+    esac ;;
+  "attestation verify") [ "$FAKE" = no-attestation ] && exit 1; exit 0 ;;
+  "api user") echo isc-tdyar ;;
+  "api repos/microsoft/winget-pkgs/contents/manifests/i/InterSystemsCommunity/IrisAgenticDev")
+    echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+  *) echo "unexpected gh $*" >&2; exit 99 ;;
+esac
+"""
+
+
+def _run_submit(tmp_path, fake, *args):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(_FAKE_GH)
+    gh.chmod(0o755)
+    work = tmp_path / "tmp"
+    work.mkdir(exist_ok=True)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin{os.pathsep}/usr/local/bin",
+        "TMPDIR": str(work),
+        "FAKE": fake,
+        "HOME": str(tmp_path),
+    }
+    r = subprocess.run(
+        ["bash", _SUBMIT, *args], capture_output=True, text=True, env=env, check=False
+    )
+    return r, work
+
+
+@pytest.mark.parametrize(
+    "args,code,text",
+    [
+        ((), 2, "usage"),
+        (("1.7",), 1, "version must be X.Y.Z"),
+        (("1.7.1", "--push"), 2, "usage"),
+    ],
+)
+def test_submit_script_refuses_bad_arguments(tmp_path, args, code, text):
+    r, _ = _run_submit(tmp_path, "ok", *args)
+    assert r.returncode == code, r.stderr
+    assert text in r.stderr
+
+
+@pytest.mark.parametrize(
+    "fake,text",
+    [
+        ("no-release", "no GitHub release v1.7.1"),
+        ("no-attestation", "has no build attestation from release.yml"),
+        ("no-line", "has no line for iris-agentic-dev-windows-x86_64.exe"),
+        ("mismatch", "does not match its SHA256SUMS line"),
+    ],
+)
+def test_submit_script_stops_before_generating(tmp_path, fake, text):
+    r, work = _run_submit(tmp_path, fake, "1.7.1")
+    assert r.returncode == 1, r.stderr
+    assert text in r.stderr
+    assert "unexpected gh" not in r.stderr
+    assert "Manifests for" not in r.stdout
+    assert not list(work.iterdir()), "the temp directory was left behind"
+
+
+def test_submit_script_dry_run_generates_and_writes_nothing_remote(tmp_path):
+    r, work = _run_submit(tmp_path, "ok", "1.7.1")
+    assert r.returncode == 0, r.stderr
+    assert "Dry run: nothing was pushed" in r.stdout
+    assert "unexpected gh" not in r.stderr
+    assert not list(work.iterdir()), "the temp directory was left behind"
+
+
+def test_submit_script_stops_when_the_package_lookup_fails(tmp_path):
+    """Under --submit, a lookup that fails for any reason but a 404 stops before the fork."""
+    r, _ = _run_submit(tmp_path, "ok", "1.7.1", "--submit")
+    assert r.returncode == 1, r.stderr
+    assert "could not look up" in r.stderr and "HTTP 502" in r.stderr
+    assert "unexpected gh" not in r.stderr, "it went on past the failed lookup"
+
+
 # ── FR-004: CI installs the package with winget on Windows ──────────────────
 
 
