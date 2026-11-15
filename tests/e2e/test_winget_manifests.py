@@ -218,6 +218,35 @@ def test_submit_script_takes_the_hash_from_the_release_not_a_constant():
     )
 
 
+def test_submit_script_verifies_the_build_attestation_before_generating():
+    """The hash in the manifest is only as good as the binary: the .exe's build attestation from
+    release.yml is verified before any manifest is generated (review since v1.7.1)."""
+    text = _script()
+    m = re.search(r"gh attestation verify[^\n]*\n?[^\n]*--signer-workflow", text)
+    assert m, "the release asset's attestation is never verified"
+    assert m.start() < text.index("winget_manifests.py"), "verified after generating"
+
+
+def test_submit_script_calls_a_package_new_only_on_a_404():
+    """A failed lookup (network, auth, rate limit) must not be read as "New package"."""
+    text = _script()
+    assert "HTTP 404" in text, "any failed contents lookup reads as a new package"
+    assert 'KIND="New package"' in text
+
+
+def test_submit_script_says_when_winget_validation_is_skipped():
+    text = _script()
+    m = re.search(r"if command -v winget.*?\nfi\n", text, re.S)
+    assert m, "no winget validation step"
+    assert "else" in m.group(0) and "not validated" in m.group(0), (
+        "the manifests go unvalidated without a word when winget is missing"
+    )
+
+
+def test_submit_script_removes_its_work_directory():
+    assert re.search(r"trap 'rm -rf \"\$WORK\"' EXIT", _script()), "the temp directory is left behind"
+
+
 def test_submit_script_pushes_and_opens_a_pr_only_under_submit():
     """FR-006 and US2.3: nothing leaves the machine unless --submit was given."""
     text = _script()

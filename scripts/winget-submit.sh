@@ -6,8 +6,9 @@ set -euo pipefail
 #   scripts/winget-submit.sh 1.7.2            # download, verify, generate, print; writes nothing remote
 #   scripts/winget-submit.sh 1.7.2 --submit   # also commit to the fork and open the PR
 #
-# The hash comes from the release's SHA256SUMS, and the downloaded .exe is checked against it
-# before anything is generated. No token is read: --submit uses the gh login on this machine, and
+# The hash comes from the release's SHA256SUMS. Before anything is generated, the downloaded .exe's
+# build attestation is verified (it was built by release.yml from that tag) and the .exe is checked
+# against its SHA256SUMS line. No token is read: --submit uses the gh login on this machine, and
 # that login must be the fork owner (WINGET_FORK_OWNER, default isc-tdyar). The fork is
 # microsoft/winget-pkgs under that account; the files go in through the contents API, because a
 # clone of winget-pkgs is several hundred thousand files.
@@ -35,6 +36,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 TMP_ROOT="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${TMP_ROOT%/}/winget-submit.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/dl" "$WORK/out"
 
 PUBLISHED="$(gh release view "v$VERSION" --repo "$REPO" --json publishedAt -q .publishedAt 2>/dev/null)" \
@@ -42,6 +44,10 @@ PUBLISHED="$(gh release view "v$VERSION" --repo "$REPO" --json publishedAt -q .p
 RELEASE_DATE="${PUBLISHED%%T*}"
 gh release download "v$VERSION" --repo "$REPO" -p SHA256SUMS -p "$ASSET" -D "$WORK/dl" \
   || die "could not download SHA256SUMS and $ASSET from v$VERSION"
+
+gh attestation verify "$WORK/dl/$ASSET" --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/release.yml" >/dev/null \
+  || die "$ASSET of v$VERSION has no build attestation from release.yml; see docs/verifying-releases.md"
 
 LINE="$(grep -E "^[0-9a-f]{64}  $ASSET\$" "$WORK/dl/SHA256SUMS" || true)"
 [ -n "$LINE" ] || die "SHA256SUMS of v$VERSION has no line for $ASSET"
@@ -57,6 +63,9 @@ echo "Manifests for $IDENTIFIER $VERSION (sha256 $SHA):"
 for f in "$OUT"/*.yaml; do echo "  $f"; done
 if command -v winget >/dev/null 2>&1; then
   winget validate --manifest "$OUT"
+else
+  echo "winget is not installed here, so the manifests were not validated locally; CI's" \
+    "winget-install job and the winget-pkgs pull request checks validate them." >&2
 fi
 
 if [ "$SUBMIT" = 1 ]; then
@@ -64,10 +73,13 @@ if [ "$SUBMIT" = 1 ]; then
   [ "$LOGIN" = "$FORK_OWNER" ] \
     || die "gh is logged in as $LOGIN, not $FORK_OWNER; run: gh auth switch -u $FORK_OWNER"
 
-  if gh api "repos/microsoft/winget-pkgs/contents/$PKG_DIR" >/dev/null 2>&1; then
+  # Only a 404 means the package is new; any other failure stops here.
+  if gh api "repos/microsoft/winget-pkgs/contents/$PKG_DIR" >/dev/null 2>"$WORK/lookup.err"; then
     KIND="New version"
-  else
+  elif grep -q "HTTP 404" "$WORK/lookup.err"; then
     KIND="New package"
+  else
+    die "could not look up $PKG_DIR in microsoft/winget-pkgs: $(cat "$WORK/lookup.err")"
   fi
   TITLE="$KIND: $IDENTIFIER version $VERSION"
 
@@ -87,7 +99,7 @@ if [ "$SUBMIT" = 1 ]; then
 
   gh pr create --repo microsoft/winget-pkgs --base master --head "$FORK_OWNER:$BRANCH" \
     --title "$TITLE" \
-    --body "$IDENTIFIER $VERSION, from https://github.com/$REPO/releases/tag/v$VERSION. Portable x64 executable; the SHA-256 is taken from the release's signed SHA256SUMS."
+    --body "$IDENTIFIER $VERSION, from https://github.com/$REPO/releases/tag/v$VERSION. Portable x64 executable; its build attestation from the release workflow was verified, and the SHA-256 matches the release's SHA256SUMS."
 else
   echo "Dry run: nothing was pushed. Re-run with --submit to open the winget-pkgs pull request."
 fi
