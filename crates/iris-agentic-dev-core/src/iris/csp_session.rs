@@ -205,21 +205,35 @@ pub fn store_for_identity(key: &str) -> Arc<CspSessionStore> {
         .clone()
 }
 
-/// The registry key of the primary account `username` at `base_url`: scheme, host, port and prefix
-/// as the connection holds them, and the user without regard to case.
-pub fn primary_identity_key(base_url: &str, username: &str) -> String {
+/// A fingerprint of `password` for a store key. A session belongs to the credential that opened
+/// it, not only to the account: IRIS answers a request from its `CSPSESSIONID` before it reads the
+/// `Authorization` header, so a second entry for the same account saved with a wrong password
+/// would otherwise run as the account through the first entry's session. The hash is keyed per
+/// process, so the key names the credential without holding it.
+pub fn password_fingerprint(password: &str) -> String {
+    use std::hash::BuildHasher;
+    static KEY: LazyLock<std::collections::hash_map::RandomState> = LazyLock::new(Default::default);
+    format!("{:016x}", KEY.hash_one(password))
+}
+
+/// The registry key of the primary account `username` at `base_url` signing in with `password`:
+/// scheme, host, port and prefix as the connection holds them, the user without regard to case,
+/// and the password's [`password_fingerprint`].
+pub fn primary_identity_key(base_url: &str, username: &str, password: &str) -> String {
     format!(
-        "primary|{}|{}",
+        "primary|{}|{}|{}",
         base_url.trim_end_matches('/').to_ascii_lowercase(),
-        username.to_ascii_lowercase()
+        username.to_ascii_lowercase(),
+        password_fingerprint(password)
     )
 }
 
-/// The store every client of the account `username` on the server at `base_url` shares (171 S7).
-/// Two accounts on one host get two stores, and a service account has a third, so no request
-/// carries a session another account opened.
-pub fn store_for_primary(base_url: &str, username: &str) -> Arc<CspSessionStore> {
-    store_for_identity(&primary_identity_key(base_url, username))
+/// The store every client of the account `username` with `password` on the server at `base_url`
+/// shares (171 S7). Two accounts on one host get two stores, a service account has a third, and
+/// the same account with another password a fourth, so no request carries a session another
+/// account or another credential opened.
+pub fn store_for_primary(base_url: &str, username: &str, password: &str) -> Arc<CspSessionStore> {
+    store_for_identity(&primary_identity_key(base_url, username, password))
 }
 
 /// The `?IRISLogout=end` URL of every CSP session any registered store has seen.

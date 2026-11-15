@@ -116,7 +116,7 @@ async fn two_accounts_on_one_host_never_share_a_csp_session() {
     // Each account's store holds a session cookie of its own, and not the other's.
     let page: reqwest::Url = conn_a.atelier_url("/").parse().unwrap();
     let held = |c: &IrisConnection| {
-        store_for_primary(&c.base_url, &c.username)
+        store_for_primary(&c.base_url, &c.username, &c.password)
             .cookies(&page)
             .map(|h| h.to_str().unwrap_or_default().to_string())
             .unwrap_or_default()

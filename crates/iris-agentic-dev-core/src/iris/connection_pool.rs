@@ -196,6 +196,7 @@ impl ConnectionPool {
                         &crate::iris::csp_session::store_for_primary(
                             &conn.base_url,
                             &conn.username,
+                            &conn.password,
                         ),
                         // The mode query answers only an account that signed in.
                         mode != SystemMode::Unknown,

@@ -711,7 +711,7 @@ impl IrisConnection {
         super::http::client_with_store(
             &self.tls,
             kind,
-            super::csp_session::store_for_primary(&self.base_url, &self.username),
+            super::csp_session::store_for_primary(&self.base_url, &self.username, &self.password),
         )
     }
 
@@ -796,7 +796,11 @@ impl IrisConnection {
         session
             .finish(
                 &self.tls,
-                &super::csp_session::store_for_primary(&self.base_url, &self.username),
+                &super::csp_session::store_for_primary(
+                    &self.base_url,
+                    &self.username,
+                    &self.password,
+                ),
                 signed_in,
             )
             .await;
@@ -1894,7 +1898,7 @@ impl Drop for ScratchGuard {
                 let Ok(client) = super::http::client_with_store(
                     &tls,
                     super::http::ClientKind::Call,
-                    super::csp_session::store_for_primary(&base_url, &user),
+                    super::csp_session::store_for_primary(&base_url, &user, &pass),
                 ) else {
                     return;
                 };

@@ -3847,13 +3847,15 @@ impl IrisTools {
     fn http_client(&self) -> Result<&reqwest::Client, McpError> {
         let conn = self.target().ok().and_then(|t| t.primary.conn.clone());
         match conn {
-            Some(c) => crate::iris::http::call_client_ref(&c.tls, &c.base_url, &c.username)
-                .map_err(|e| {
-                    McpError::internal_error(
-                        format!("could not build the HTTP client for {}: {e}", c.base_url),
-                        None,
-                    )
-                }),
+            Some(c) => {
+                crate::iris::http::call_client_ref(&c.tls, &c.base_url, &c.username, &c.password)
+                    .map_err(|e| {
+                        McpError::internal_error(
+                            format!("could not build the HTTP client for {}: {e}", c.base_url),
+                            None,
+                        )
+                    })
+            }
             None => Ok(&self.client),
         }
     }
@@ -3864,14 +3866,19 @@ impl IrisTools {
         &self,
         conn: &IrisConnection,
     ) -> Result<Arc<reqwest::Client>, McpError> {
-        crate::iris::http::call_client_ref(&conn.tls, &conn.base_url, &conn.username)
-            .map(|c| Arc::new(c.clone()))
-            .map_err(|e| {
-                McpError::internal_error(
-                    format!("could not build the HTTP client for {}: {e}", conn.base_url),
-                    None,
-                )
-            })
+        crate::iris::http::call_client_ref(
+            &conn.tls,
+            &conn.base_url,
+            &conn.username,
+            &conn.password,
+        )
+        .map(|c| Arc::new(c.clone()))
+        .map_err(|e| {
+            McpError::internal_error(
+                format!("could not build the HTTP client for {}: {e}", conn.base_url),
+                None,
+            )
+        })
     }
 
     fn record_call(&self, tool: &str, success: bool) {

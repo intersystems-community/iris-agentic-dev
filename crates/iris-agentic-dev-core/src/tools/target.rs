@@ -1476,11 +1476,7 @@ impl IrisTools {
             }
             _ => conn.member.service_password.clone().unwrap_or_default(),
         };
-        let mut svc = (**conn).clone();
-        svc.username = user.clone();
-        svc.password = password;
-        svc.member.expect_user = Some(user.clone());
-        let client = match self.identity_client(&conn.base_url, &user, &conn.tls) {
+        let client = match self.identity_client(&conn.base_url, &user, &password, &conn.tls) {
             Ok(c) => c,
             Err(e) => {
                 return ExecIdentity::Refused {
@@ -1489,6 +1485,10 @@ impl IrisTools {
                 }
             }
         };
+        let mut svc = (**conn).clone();
+        svc.username = user.clone();
+        svc.password = password;
+        svc.member.expect_user = Some(user.clone());
         ExecIdentity::Service {
             conn: Arc::new(svc),
             client,
@@ -1497,18 +1497,21 @@ impl IrisTools {
         }
     }
 
-    /// The HTTP client of one service account on one server, built once. Its cookie jar is that
-    /// identity's own and is registered for logout.
+    /// The HTTP client of one service account with one password on one server, built once. Its
+    /// cookie jar is that credential's own and is registered for logout: a second entry naming the
+    /// same service account with a wrong password must not ride the first one's CSP session.
     fn identity_client(
         &self,
         base_url: &str,
         user: &str,
+        password: &str,
         tls: &crate::iris::http::TlsSetting,
     ) -> anyhow::Result<Arc<reqwest::Client>> {
         let key = format!(
-            "{}|{}",
+            "{}|{}|{}",
             base_url.trim_end_matches('/'),
-            user.to_ascii_lowercase()
+            user.to_ascii_lowercase(),
+            crate::iris::csp_session::password_fingerprint(password)
         );
         let mut clients = self.identity_clients.lock().unwrap();
         if let Some(c) = clients.get(&key) {

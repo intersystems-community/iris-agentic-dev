@@ -302,14 +302,15 @@ pub fn external_client() -> anyhow::Result<reqwest::Client> {
 }
 
 /// The tool-call client for the account `username` on the server at `base_url`, whose certificate
-/// setting is `tls`, for callers that need a borrow (`IrisTools::http_client`). One is built per
-/// (answer, server, account) the first time it is asked for and kept for the life of the process:
-/// the set is bounded by the servers and accounts the operator configured, and each holds that
-/// account's own CSP cookie store (171 S7).
+/// setting is `tls`, signing in with `password`, for callers that need a borrow
+/// (`IrisTools::http_client`). One is built per (answer, server, account, password) the first time
+/// it is asked for and kept for the life of the process: the set is bounded by the server entries
+/// in the pool, and each holds that credential's own CSP cookie store (171 S7).
 pub fn call_client_ref(
     tls: &TlsSetting,
     base_url: &str,
     username: &str,
+    password: &str,
 ) -> anyhow::Result<&'static reqwest::Client> {
     static CLIENTS: OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, &'static reqwest::Client>>,
@@ -321,7 +322,7 @@ pub fn call_client_ref(
     let key = format!(
         "{}|{}",
         tls.verify,
-        super::csp_session::primary_identity_key(base_url, username)
+        super::csp_session::primary_identity_key(base_url, username, password)
     );
     let mut clients = CLIENTS.get_or_init(Default::default).lock().unwrap();
     if let Some(c) = clients.get(&key) {
@@ -330,7 +331,7 @@ pub fn call_client_ref(
     let client = client_with_store(
         tls,
         ClientKind::Call,
-        super::csp_session::store_for_primary(base_url, username),
+        super::csp_session::store_for_primary(base_url, username, password),
     )?;
     let client: &'static reqwest::Client = Box::leak(Box::new(client));
     clients.insert(key, client);
