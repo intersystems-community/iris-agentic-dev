@@ -128,21 +128,19 @@ fn test_check_put_result_status_error_with_leading_whitespace() {
     );
 }
 
-// Helper function that matches the implementation
-fn check_put_result_status(put_body: &serde_json::Value) -> Result<(), String> {
-    // First check status.errors (traditional case)
-    if let Some(errs) = put_body["status"]["errors"].as_array() {
-        if !errs.is_empty() {
-            let msg = errs[0]["error"]
-                .as_str()
-                .unwrap_or("Document upload failed");
-            return Err(msg.to_string());
-        }
-    }
+#[test]
+fn test_check_put_result_status_error_entry_without_text() {
+    let put_body = serde_json::json!({"status": {"errors": [{}]}});
+    assert_eq!(
+        check_put_result_status(&put_body),
+        Err("Document upload failed".to_string())
+    );
+}
 
-    // Then check result.status for error text (new case, matching delete_outcome pattern)
-    match put_body["result"]["status"].as_str() {
-        Some(text) if text.trim_start().starts_with("ERROR") => Err(text.trim().to_string()),
-        _ => Ok(()),
+// The checker `iris_doc`, the delete path and the storage-map writer use, as a Result.
+fn check_put_result_status(put_body: &serde_json::Value) -> Result<(), String> {
+    match iris_agentic_dev_core::iris::connection::check_atelier_put_errors(put_body) {
+        Some(err) => Err(err),
+        None => Ok(()),
     }
 }

@@ -6621,10 +6621,20 @@ Methods:
         bundled_available: usize,
         synthesized_available: usize,
         searched: bool,
+        unread: Option<&str>,
     ) -> (serde_json::Value, String) {
         use crate::skills::bundled;
         let mut sources = bundled::sources_json(bundled_available, synthesized_available, searched);
         let mut note = bundled::searched_note(bundled_available, synthesized_available, searched);
+        // A server was there and the read failed: say why, not "no IRIS connection".
+        if let (false, Some(why)) = (searched, unread) {
+            sources["synthesized"]["note"] =
+                serde_json::json!(format!("^SKILLS not searched: {why}"));
+            note = format!(
+                "Searched {bundled_available} bundled skills. The synthesized (^SKILLS) source \
+                 was not searched: {why}"
+            );
+        }
         if let Some(skipped) = self.server_leg_skipped() {
             let why = skipped["message"]
                 .as_str()
@@ -6641,24 +6651,28 @@ Methods:
         (sources, note)
     }
 
-    /// Read every `^SKILLS` entry. Returns `(entries, searched)` — `searched` is
-    /// false when there is no IRIS connection or the global could not be read, so
-    /// callers can say "I did not look there" instead of implying "nothing there".
-    async fn synthesized_skills(&self) -> Result<(Vec<serde_json::Value>, bool), McpError> {
+    /// Read every `^SKILLS` entry: the entries, whether the source was searched, and, when it
+    /// was not although a server was there, why. `searched` is false when there is no IRIS
+    /// connection or the global could not be read, so callers can say "I did not look there"
+    /// instead of implying "nothing there".
+    async fn synthesized_skills(
+        &self,
+    ) -> Result<(Vec<serde_json::Value>, bool, Option<String>), McpError> {
         // The policy refused this call's server leg (or the configuration does not parse): the
         // server is not asked, and the answer says it was not (R2b).
         if self.server_leg_skipped().is_some() {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), false, None));
         }
         let Some(iris) = self.target_conn_opt()? else {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), false, None));
         };
-        let ns = crate::tools::skills_tools::skills_namespace();
+        let ns = skills_tools::skills_namespace();
+        let unread = |why: String| (Vec::new(), false, Some(why));
         // Atelier SQL first: `%Library.Global_Get` returns each node with its reference and raw
         // value, so no scratch class and no docker terminal is needed. The terminal was the only
         // path before, and when it failed the synthesized source went missing (CI on 2025.3).
         let client = self.conn_client(&iris)?;
-        if let Ok(resp) = iris
+        match iris
             .query(
                 "SELECT Name, Value FROM %Library.Global_Get(?, '^SKILLS')",
                 vec![serde_json::json!(ns)],
@@ -6667,21 +6681,32 @@ Methods:
             )
             .await
         {
-            if let Some(rows) = resp["result"]["content"].as_array() {
-                return Ok((
-                    crate::tools::skills_tools::skill_entries_from_global_rows(rows),
-                    true,
-                ));
+            Ok(resp) => {
+                return Ok(match resp["result"]["content"].as_array() {
+                    Some(rows) => (
+                        skills_tools::skill_entries_from_global_rows(rows),
+                        true,
+                        None,
+                    ),
+                    None => unread("IRIS answered the ^SKILLS read with no rows".into()),
+                })
             }
+            // IRIS answered and refused: said, never read around through the terminal.
+            Err(e) if !skills_tools::atelier_absent(&e) => {
+                return Ok(unread(format!("IRIS refused the ^SKILLS read: {e}")))
+            }
+            Err(_) => {}
         }
         // A server without Atelier REST (docker_only): read ^SKILLS through the terminal.
-        let code = crate::tools::skills_tools::synthesized_skills_terminal_code();
-        let entries = iris.execute(code, &ns).await.ok().and_then(|output| {
-            crate::tools::skills_tools::skill_entries_from_terminal_output(&output)
-        });
-        Ok(match entries {
-            Some(entries) => (entries, true),
-            None => (Vec::new(), false),
+        let code = skills_tools::synthesized_skills_terminal_code();
+        Ok(match iris.execute(code, &ns).await {
+            Ok(output) => match skills_tools::skill_entries_from_terminal_output(&output) {
+                Some(entries) => (entries, true, None),
+                None => unread("the terminal's ^SKILLS read printed no skill list".into()),
+            },
+            Err(e) => unread(format!(
+                "^SKILLS could not be read through the terminal either: {e}"
+            )),
         })
     }
 
@@ -6695,11 +6720,15 @@ Methods:
 
         // Internal-tier skills stay reachable through skill_describe but are not advertised.
         let bundled_skills = bundled::advertised(&bundled::load_bundled_skills());
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
         let merged = bundled::merge_sources(&bundled_skills, &synth);
         let skills: Vec<serde_json::Value> = merged.iter().map(|m| m.to_json()).collect();
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
 
         ok_json(serde_json::json!({
             "skills": skills,
@@ -6727,7 +6756,7 @@ Methods:
             return ok_json(serde_json::json!({"success": true, "skill": skill}));
         }
 
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
         if let Some(entry) = synth.iter().find(|e| e["name"] == p.name.as_str()) {
             let mut skill = entry.clone();
             if let Some(obj) = skill.as_object_mut() {
@@ -6740,8 +6769,12 @@ Methods:
         }
 
         // FR-004: never a bare miss — say where we looked.
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
         err_result(serde_json::json!({
             "success": false,
             "error_code": "NOT_FOUND",
@@ -6763,7 +6796,7 @@ Methods:
         use crate::skills::bundled;
 
         let bundled_skills = bundled::advertised(&bundled::load_bundled_skills());
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
 
         let terms = bundled::query_terms(&p.query);
         let mut scored: Vec<(serde_json::Value, u32)> = Vec::new();
@@ -6823,8 +6856,12 @@ Methods:
         scored.truncate(p.top_k);
         let results: Vec<serde_json::Value> = scored.into_iter().map(|(v, _)| v).collect();
 
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
         ok_json(serde_json::json!({
             "query": p.query,
             "results": results,

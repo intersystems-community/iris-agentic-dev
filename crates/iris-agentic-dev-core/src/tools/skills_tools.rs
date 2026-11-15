@@ -32,6 +32,14 @@ pub fn synthesized_skills_terminal_code() -> &'static str {
     "Set arr=##class(%DynamicArray).%New(),key=\"\" For  Set key=$Order(^SKILLS(key)) Quit:key=\"\"  Set val=$Get(^SKILLS(key)),obj=##class(%DynamicObject).%New() Do obj.%Set(\"name\",key),obj.%Set(\"description\",$Piece(val,\"|\",1)),obj.%Set(\"body\",$Piece(val,\"|\",2)),arr.%Push(obj)\nWrite arr.%ToJSON()"
 }
 
+/// Whether a failed Atelier read of `^SKILLS` means Atelier is not there to ask, so the docker
+/// terminal may read it instead: the request got no answer, or the server has no Atelier query
+/// endpoint (404). An answer that refused the read (credentials, privileges, an SQL error) is not:
+/// the terminal can run as another account, and must not read around a refusal.
+pub fn atelier_absent(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().is_some() || e.to_string().starts_with("query HTTP 404")
+}
+
 /// The JSON array [`synthesized_skills_terminal_code`] writes, out of the terminal's whole output.
 /// The terminal can print a banner first (IRIS 2025.3 in CI printed a license expiry warning), so
 /// the array is the first line that starts with `[`. `None` when no line parses as an array.

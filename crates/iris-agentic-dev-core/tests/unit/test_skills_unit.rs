@@ -223,3 +223,39 @@ mod terminal_output {
         assert!(skill_entries_from_terminal_output("").is_none());
     }
 }
+
+/// Only a server that is not there to ask sends `skill_list` to the docker terminal: a request
+/// that got no answer, or no Atelier query endpoint (404). An answer that refused the read does
+/// not, so the terminal (often another account) never reads around a refusal.
+mod atelier_absent {
+    use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
+    use iris_agentic_dev_core::tools::skills_tools::atelier_absent;
+
+    #[tokio::test]
+    async fn no_answer_and_no_query_endpoint_are_absent() {
+        let iris = IrisConnection::new(
+            "http://127.0.0.1:9",
+            "USER",
+            "u",
+            "p",
+            DiscoverySource::ExplicitFlag,
+        );
+        let e = iris
+            .query("SELECT 1", vec![], "USER", &reqwest::Client::new())
+            .await
+            .expect_err("nothing listens on port 9");
+        assert!(atelier_absent(&e), "{e:?}");
+        assert!(atelier_absent(&anyhow::anyhow!("query HTTP 404 Not Found")));
+    }
+
+    #[test]
+    fn a_refused_read_is_not_absent() {
+        for text in [
+            "authentication failed (HTTP 401) for user 'u' at http://h/api",
+            "ERROR #5540: SQLCODE: -99 Message: User u is not privileged for the operation",
+            "query HTTP 500 Internal Server Error",
+        ] {
+            assert!(!atelier_absent(&anyhow::anyhow!("{text}")), "{text}");
+        }
+    }
+}

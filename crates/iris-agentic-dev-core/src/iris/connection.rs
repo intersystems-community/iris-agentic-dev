@@ -1005,6 +1005,12 @@ impl IrisConnection {
             scratch.disarm();
             anyhow::bail!("PUT doc failed: HTTP {}", put_resp.status());
         }
+        // A 200 can still carry the error, in `status.errors` or (2026.2) only in `result.status`,
+        // and the class may be stored all the same, so the guard stays armed to delete it.
+        let put_body: serde_json::Value = crate::iris::http::json_or_default(put_resp).await;
+        if let Some(err) = check_atelier_put_errors(&put_body) {
+            anyhow::bail!("PUT doc failed: {err}");
+        }
 
         // 2. Compile
         let compile_url = self.versioned_ns_url(namespace, "/action/compile?flags=cuk");

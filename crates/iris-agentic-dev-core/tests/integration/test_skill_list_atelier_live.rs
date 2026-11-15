@@ -73,6 +73,104 @@ async fn skill_list_finds_a_synthesized_skill_without_docker() {
     assert_eq!(described["skill"]["body"], "body text", "{described}");
 }
 
+fn host() -> String {
+    std::env::var("IRIS_HOST").expect("IRIS_HOST must name the live IRIS for this test")
+}
+
+fn web_port() -> String {
+    std::env::var("IRIS_WEB_PORT").unwrap_or_else(|_| "52780".to_string())
+}
+
+/// `skill_list` through a connection at `url` that reaches the live container by docker.
+fn tools_at(url: String, user: &str, pass: &str) -> IrisTools {
+    let mut conn = IrisConnection::new(url, "USER", user, pass, DiscoverySource::EnvVar);
+    conn.member.container = Some(iris_agentic_dev_core::testing::live_container());
+    IrisTools::for_test_gates_open(Some(conn), Toolset::Merged).unwrap()
+}
+
+async fn seed(t: &IrisTools, name: &str, value: &str) -> serde_json::Value {
+    json(
+        t.call_gated(
+            "iris_global",
+            serde_json::json!({"action": "set", "global_name": "^SKILLS", "subscripts": [name],
+                "value": value, "namespace": "USER"}),
+        )
+        .await,
+    )
+}
+
+async fn unseed(t: &IrisTools, name: &str) -> serde_json::Value {
+    json(
+        t.call_gated(
+            "iris_global",
+            serde_json::json!({"action": "kill", "global_name": "^SKILLS", "subscripts": [name],
+                "namespace": "USER"}),
+        )
+        .await,
+    )
+}
+
+/// A server with no web server: nothing answers on the web port, so `skill_list` reads `^SKILLS`
+/// through the docker terminal and finds the entry there.
+#[tokio::test]
+#[ignore]
+async fn skill_list_falls_back_to_the_terminal_when_nothing_answers_on_the_web_port() {
+    let t = tools();
+    let name = "iad-terminal-fallback-test";
+    let set = seed(&t, name, "fallback synthesized|fbody|0|t").await;
+    let dead = tools_at(format!("http://{}:9", host()), "_SYSTEM", "SYS");
+    let list = json(dead.call_gated("skill_list", serde_json::json!({})).await);
+    let kill = unseed(&t, name).await;
+
+    assert_eq!(set["success"], true, "{set}");
+    assert_eq!(kill["success"], true, "{kill}");
+    assert_eq!(list["sources"]["synthesized"]["searched"], true, "{list}");
+    let found = list["skills"]
+        .as_array()
+        .expect("skills array")
+        .iter()
+        .find(|s| s["name"] == name)
+        .unwrap_or_else(|| panic!("{name} not found through the terminal: {list}"));
+    assert_eq!(found["description"], "fallback synthesized");
+}
+
+/// Atelier answered and refused the read (here: an account IRIS does not have; a wrong password
+/// for `_SYSTEM` is not one, because the process's CSP session for `_SYSTEM` still answers). That
+/// is not a server without a web server, so `skill_list` does not read `^SKILLS` another way: it
+/// says the source was not searched, and why.
+#[tokio::test]
+#[ignore]
+async fn skill_list_does_not_go_around_a_refused_atelier_read() {
+    let t = tools();
+    let name = "iad-refused-read-test";
+    let set = seed(&t, name, "refused synthesized|rbody|0|t").await;
+    let refused = tools_at(
+        format!("http://{}:{}", host(), web_port()),
+        "iadNoSuchUser171",
+        "not-a-password",
+    );
+    let list = json(
+        refused
+            .call_gated("skill_list", serde_json::json!({}))
+            .await,
+    );
+    let kill = unseed(&t, name).await;
+
+    assert_eq!(set["success"], true, "{set}");
+    assert_eq!(kill["success"], true, "{kill}");
+    assert_eq!(list["sources"]["synthesized"]["searched"], false, "{list}");
+    let note = list["sources"]["synthesized"]["note"]
+        .as_str()
+        .unwrap_or("");
+    assert!(note.contains("authentication failed"), "{list}");
+    assert!(
+        !list["skills"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| s["name"] == name)),
+        "read ^SKILLS around the refusal: {list}"
+    );
+}
+
 /// The terminal fallback, for a server with no web server, finds the same entry through docker.
 #[tokio::test]
 #[ignore]
