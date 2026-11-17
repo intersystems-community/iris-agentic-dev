@@ -205,3 +205,21 @@ async fn the_per_call_client_of_a_connection_keeps_the_same_separation() {
         "{seen:?}"
     );
 }
+
+/// F3 (Frank's 1.7.2 review): the fingerprint is a keyed MAC with a documented algorithm, not std's
+/// unspecified `RandomState`. It is stable inside the process, differs for another password, holds
+/// no part of the password, and is a full-width tag, so two passwords do not collide by chance.
+#[test]
+fn the_password_fingerprint_is_a_full_width_keyed_tag() {
+    let a = password_fingerprint("fp-pw-172-a");
+    assert_eq!(a, password_fingerprint("fp-pw-172-a"));
+    assert_ne!(a, password_fingerprint("fp-pw-172-b"));
+    assert_eq!(a.len(), 64, "a 256-bit tag in hex: {a}");
+    assert!(a.bytes().all(|b| b.is_ascii_hexdigit()), "{a}");
+    assert!(!a.contains("fp-pw"), "{a}");
+    assert_ne!(
+        password_fingerprint(""),
+        password_fingerprint(" "),
+        "an empty password still has a tag of its own"
+    );
+}

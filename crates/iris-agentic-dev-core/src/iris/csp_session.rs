@@ -211,9 +211,24 @@ pub fn store_for_identity(key: &str) -> Arc<CspSessionStore> {
 /// would otherwise run as the account through the first entry's session. The hash is keyed per
 /// process, so the key names the credential without holding it.
 pub fn password_fingerprint(password: &str) -> String {
-    use std::hash::BuildHasher;
-    static KEY: LazyLock<std::collections::hash_map::RandomState> = LazyLock::new(Default::default);
-    format!("{:016x}", KEY.hash_one(password))
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha256;
+    // HMAC-SHA256 under a key drawn once per process: the tag names the password inside this
+    // process and means nothing outside it.
+    static KEY: LazyLock<[u8; 32]> = LazyLock::new(|| {
+        let mut key = [0u8; 32];
+        key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key
+    });
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(&*KEY).expect("HMAC accepts a key of any length");
+    mac.update(password.as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The registry key of the primary account `username` at `base_url` signing in with `password`:

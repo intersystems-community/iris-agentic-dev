@@ -35,6 +35,9 @@ tracing.workspace = true
 urlencoding = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+# The keyed tag that names a password in a cookie-store key. Both are already in the lock file.
+hmac = "0.13"
+sha2 = "0.11"
 dirs = "7"
 keyring = { version = "4.2", features = ["v1"] }
 keyring-core = { version = "1" }
