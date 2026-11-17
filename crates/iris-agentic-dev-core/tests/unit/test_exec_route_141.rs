@@ -316,3 +316,32 @@ async fn block_syntax_is_refused_before_a_missing_container_is_reported() {
     let classic = cx.run("Write 1", "USER", &opts).await.unwrap_err();
     assert_eq!(classic.code, "NOPWS_NO_CONTAINER", "{classic}");
 }
+
+/// F1 (Frank's 1.7.2 review): a named server's credentials that IRIS refuses never reach the
+/// container's terminal, which runs as the OS user and never checks the password. An entry an
+/// agent saved with `iris_add_server` (wrong password, the operator's container) ran that way.
+#[test]
+fn a_named_server_refused_by_http_does_not_fall_back_to_docker() {
+    for text in [
+        "PUT doc failed: HTTP 401 Unauthorized",
+        "PUT doc failed: HTTP 403 Forbidden",
+        "compile errors: <PROTECT> ^oddDEF",
+    ] {
+        let e = anyhow::anyhow!("{text}");
+        assert_eq!(
+            fallback_decision(false, &e, &route_docker(), true, true),
+            FallbackDecision::NamedServerHttpDenied,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_named_server_that_cannot_be_reached_still_goes_to_docker() {
+    // Only an authentication refusal is covered: a server that is down has no password to skip.
+    let e = anyhow::anyhow!("error sending request: connection refused");
+    assert_eq!(
+        fallback_decision(false, &e, &route_docker(), true, true),
+        FallbackDecision::Docker
+    );
+}

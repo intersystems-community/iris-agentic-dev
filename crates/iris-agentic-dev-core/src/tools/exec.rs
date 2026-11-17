@@ -29,6 +29,7 @@ pub const ERR_SERVICE_ACCOUNT_LOGIN_FAILED: &str = "SERVICE_ACCOUNT_LOGIN_FAILED
 pub const ERR_SERVICE_ACCOUNT_IDENTITY_MISMATCH: &str = "SERVICE_ACCOUNT_IDENTITY_MISMATCH";
 pub const ERR_SERVICE_ACCOUNT_TERMINAL_DENIED: &str = "SERVICE_ACCOUNT_TERMINAL_DENIED";
 pub const ERR_SERVICE_ACCOUNT_HTTP_DENIED: &str = "SERVICE_ACCOUNT_HTTP_DENIED";
+pub const ERR_SERVER_CREDENTIALS_REFUSED: &str = "SERVER_CREDENTIALS_REFUSED";
 pub const ERR_SERVICE_ACCOUNT_WITHHELD: &str = "SERVICE_ACCOUNT_WITHHELD";
 pub const ERR_SERVICE_ACCOUNT_UNCONFIGURED: &str = "SERVICE_ACCOUNT_UNCONFIGURED_FOR_SERVER";
 pub const ERR_SERVICE_ACCOUNT_INVALID: &str = "SERVICE_ACCOUNT_INVALID";
@@ -283,6 +284,7 @@ pub fn is_identity_failure(code: &str) -> bool {
             | ERR_SERVICE_ACCOUNT_TERMINAL_DENIED
             | ERR_DOCKER_TERMINAL_LOGIN_REQUIRED
             | ERR_SERVICE_ACCOUNT_HTTP_DENIED
+            | ERR_SERVER_CREDENTIALS_REFUSED
     )
 }
 
@@ -528,6 +530,10 @@ pub enum FallbackDecision {
     /// A missing privilege is a setup error, and a terminal run would hide it (and drop block
     /// syntax and `&sql`).
     ServiceAccountHttpDenied,
+    /// IRIS refused a named server's credentials. The docker leg runs as the container's OS user
+    /// and never checks the password, so a wrong one would still run code (a server entry an
+    /// agent saved with the operator's container and any password).
+    NamedServerHttpDenied,
     /// Run it through the route's docker leg, guarded.
     Docker,
     /// There is no docker leg. `no_docker_route` says `IRIS_CONTAINER` is set and was not used
@@ -552,6 +558,9 @@ pub fn fallback_decision(
     }
     if service_identity && http_denied(&err.to_string()) {
         return FallbackDecision::ServiceAccountHttpDenied;
+    }
+    if named_server && http_denied(&err.to_string()) {
+        return FallbackDecision::NamedServerHttpDenied;
     }
     match route {
         ExecRoute::HttpThenDocker { .. } | ExecRoute::DockerOnly { .. } => FallbackDecision::Docker,
@@ -747,6 +756,23 @@ impl ExecContext {
         Ok((out, self.report(ran_as, ExecPath::Atelier, self.source)))
     }
 
+    /// IRIS refused a named server's credentials. The terminal leg would run the code as the
+    /// container's OS user without checking them, so it is not tried.
+    fn credentials_refused_error(&self, http_err: &str) -> ExecError {
+        let mut e = ExecError::new(
+            ERR_SERVER_CREDENTIALS_REFUSED,
+            format!(
+                "IRIS refused the credentials for server `{}` ({http_err}). iad did not fall back \
+                 to docker exec: that would run the code as the container's OS user without \
+                 checking the password. Correct the server's username and password.",
+                self.server
+            ),
+        );
+        e.extra.insert("http_error".into(), json!(http_err));
+        e.identity = Some(Box::new(self.report(None, ExecPath::Atelier, self.source)));
+        e
+    }
+
     fn denied_error(&self, http_err: &str) -> ExecError {
         let who = self.expected.as_deref().unwrap_or("the service account");
         let mut e = ExecError::new(
@@ -857,6 +883,9 @@ impl ExecContext {
             )
             .with("execution_path", json!("atelier"))),
             FallbackDecision::ServiceAccountHttpDenied => Err(self.denied_error(&http_err)),
+            FallbackDecision::NamedServerHttpDenied => {
+                Err(self.credentials_refused_error(&http_err))
+            }
             FallbackDecision::Docker if opts.terminal => {
                 self.terminal_leg(code, ns, opts, Some(http_err)).await
             }
