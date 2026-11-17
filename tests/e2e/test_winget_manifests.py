@@ -290,10 +290,25 @@ case "$1 $2" in
       mismatch) printf '%064d  iris-agentic-dev-windows-x86_64.exe\n' 0 > "$dir/SHA256SUMS" ;;
       *) (cd "$dir" && shasum -a 256 iris-agentic-dev-windows-x86_64.exe > SHA256SUMS) ;;
     esac ;;
-  "attestation verify") [ "$FAKE" = no-attestation ] && exit 1; exit 0 ;;
+  "attestation verify")
+    [ "$FAKE" = no-attestation ] && exit 1
+    # The attestation must be pinned to the release's own repo, workflow and tag: a release build
+    # of another version, or of a fork, must not pass.
+    args=" $* "
+    for want in "--repo intersystems-community/iris-agentic-dev" \
+      "--signer-workflow intersystems-community/iris-agentic-dev/.github/workflows/release.yml" \
+      "--source-ref refs/tags/v1.7.1"; do
+      case "$args" in *" $want "*) ;; *) echo "unpinned attestation verify: missing $want" >&2; exit 1 ;; esac
+    done
+    exit 0 ;;
   "api user") echo isc-tdyar ;;
   "api repos/microsoft/winget-pkgs/contents/manifests/i/InterSystemsCommunity/IrisAgenticDev")
+    if [ "$FAKE" = lookup-404 ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+  "repo view"|"repo fork"|"repo sync") echo "$*" >> "$GH_LOG" ;;
+  "api repos/isc-tdyar/winget-pkgs/git/ref/heads/master") echo 0123456789abcdef0123456789abcdef01234567 ;;
+  "api -X") echo "$*" >> "$GH_LOG" ;;
+  "pr create") echo "$*" >> "$GH_LOG"; echo https://example.invalid/pr/1 ;;
   *) echo "unexpected gh $*" >&2; exit 99 ;;
 esac
 """
@@ -311,6 +326,7 @@ def _run_submit(tmp_path, fake, *args):
         "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin{os.pathsep}/usr/local/bin",
         "TMPDIR": str(work),
         "FAKE": fake,
+        "GH_LOG": str(tmp_path / "gh.log"),
         "HOME": str(tmp_path),
     }
     r = subprocess.run(
@@ -382,3 +398,12 @@ def test_ci_has_a_windows_job_that_installs_from_the_manifests():
     assert "winget install --manifest" in script
     assert "--version" in script
     assert "secrets." not in json.dumps(job), "the install test needs no secret"
+
+
+def test_submit_script_calls_a_404_lookup_a_new_package(tmp_path):
+    """Only a 404 makes the pull request a "New package"; the title says which it is."""
+    r, _ = _run_submit(tmp_path, "lookup-404", "1.7.1", "--submit")
+    assert r.returncode == 0, r.stderr
+    assert "unexpected gh" not in r.stderr
+    log = (tmp_path / "gh.log").read_text()
+    assert "pr create" in log and "New package: " in log, log

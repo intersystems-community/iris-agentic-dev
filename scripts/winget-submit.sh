@@ -46,7 +46,8 @@ gh release download "v$VERSION" --repo "$REPO" -p SHA256SUMS -p "$ASSET" -D "$WO
   || die "could not download SHA256SUMS and $ASSET from v$VERSION"
 
 gh attestation verify "$WORK/dl/$ASSET" --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/release.yml" >/dev/null \
+  --signer-workflow "$REPO/.github/workflows/release.yml" \
+  --source-ref "refs/tags/v$VERSION" >/dev/null \
   || die "$ASSET of v$VERSION has no build attestation from release.yml; see docs/verifying-releases.md"
 
 LINE="$(grep -E "^[0-9a-f]{64}  $ASSET\$" "$WORK/dl/SHA256SUMS" || true)"
