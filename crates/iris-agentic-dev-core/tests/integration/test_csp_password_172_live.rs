@@ -10,7 +10,9 @@
 //! IRIS_HOST=localhost IRIS_WEB_PORT=52780 cargo test --features testing --test integration \
 //!   test_csp_password_172_live -- --include-ignored --test-threads=1
 
+use iris_agentic_dev_core::iris::config_sources::{ConfigSnapshot, LoadInputs, CONFIG_FILE_NAME};
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
+use iris_agentic_dev_core::skills::SkillRegistry;
 use iris_agentic_dev_core::tools::{IrisTools, Toolset};
 
 const NAME: &str = "iad-csp-wrong-password-172";
@@ -81,5 +83,104 @@ async fn an_entry_with_a_wrong_password_does_not_ride_the_operators_session() {
     assert!(
         rode.to_string().contains("401"),
         "the wrong password was not refused with IRIS's 401: {rode}"
+    );
+}
+
+/// The route the cookie-store fix alone left open: a saved entry with a wrong password and the
+/// operator's container. IRIS refuses the password over HTTP, and the call used to fall back to
+/// the container's terminal, which runs as the OS user and never checks it.
+#[tokio::test]
+#[ignore]
+async fn an_entry_with_a_wrong_password_and_a_container_does_not_run_in_the_container() {
+    let host = std::env::var("IRIS_HOST").expect("IRIS_HOST must name the live IRIS");
+    let port: u16 = std::env::var("IRIS_WEB_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(52780);
+    let container =
+        std::env::var("IAD_CSP172_CONTAINER").unwrap_or_else(|_| "iris-dev-iris".into());
+    let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
+    let pass = std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the live IRIS");
+    let conn = IrisConnection::new(
+        format!("http://{host}:{port}"),
+        "USER",
+        user.clone(),
+        pass,
+        DiscoverySource::EnvVar,
+    );
+    // A saved entry with no `[policy.<name>]` gets the strict default, which refuses
+    // `iris_execute`; the operator file opens it, as an operator would, so the call reaches IRIS.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let (home, proj) = (root.join("home"), root.join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    let open = "mcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\ndataPolicy = \"allow\"\n";
+    std::fs::write(
+        home.join(CONFIG_FILE_NAME),
+        format!(
+            "write_tools_enabled = true\ndestructive_tools_enabled = true\n\n\
+             [policy.default]\n{open}\n[policy._env]\n{open}\n[policy.{NAME}]\n{open}"
+        ),
+    )
+    .unwrap();
+    let inputs = LoadInputs {
+        cwd: proj,
+        home: Some(home),
+        ..Default::default()
+    };
+    let snapshot = ConfigSnapshot::load(&inputs);
+    let declared = snapshot.declared_gates();
+    let t = IrisTools::with_registry_and_toolset(
+        Some(conn),
+        SkillRegistry::new(),
+        Toolset::Merged,
+        None,
+        None,
+        true,
+        declared,
+    )
+    .unwrap();
+    t.set_config(inputs, snapshot);
+    let own = json(
+        t.call_gated("iris_query", serde_json::json!({"query": "SELECT 1 AS X"}))
+            .await,
+    );
+    assert_eq!(own["success"], true, "premise: the operator's query: {own}");
+
+    let added = json(
+        t.call_gated(
+            "iris_add_server",
+            serde_json::json!({"name": NAME, "host": host, "port": port, "namespace": "USER",
+                "username": user, "password": "not-the-password-172", "container": container}),
+        )
+        .await,
+    );
+    let reloaded = json(
+        t.call_gated("iris_reload_pool", serde_json::json!({}))
+            .await,
+    );
+    let ran = json(
+        t.call_gated(
+            "iris_execute",
+            serde_json::json!({"code": "Write \"ran-as:\",$USERNAME", "server": NAME}),
+        )
+        .await,
+    );
+    let removed = json(
+        t.call_gated("iris_remove_server", serde_json::json!({"name": NAME}))
+            .await,
+    );
+
+    assert_eq!(added["added"], true, "premise: {added}");
+    assert_eq!(reloaded["success"], true, "premise: {reloaded}");
+    assert_eq!(removed["removed"], true, "cleanup: {removed}");
+    assert!(
+        !ran.to_string().contains("ran-as:"),
+        "code ran for an entry whose password IRIS refused: {ran}"
+    );
+    assert_eq!(
+        ran["error_code"], "SERVER_CREDENTIALS_REFUSED",
+        "the refusal should say the credentials were refused: {ran}"
     );
 }
