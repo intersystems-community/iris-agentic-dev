@@ -966,6 +966,20 @@ pub(crate) fn extract_globals(code: &str) -> Vec<String> {
             let close = if chars[j] == '|' { '|' } else { ']' };
             j += 1;
             while j < n && chars[j] != close {
+                if chars[j] == '"' {
+                    // A string in the qualifier runs to its closing quote, with ObjectScript's
+                    // doubled `""` inside it, so a `|` or `]` in it does not end the qualifier.
+                    j += 1;
+                    while j < n {
+                        if chars[j] != '"' {
+                            j += 1;
+                        } else if chars.get(j + 1) == Some(&'"') {
+                            j += 2;
+                        } else {
+                            break;
+                        }
+                    }
+                }
                 j += 1;
             }
             j += 1; // skip closing delimiter

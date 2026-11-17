@@ -234,7 +234,7 @@ fn an_unbalanced_brace_keeps_the_scan_going() {
 
 #[test]
 fn non_ascii_text_is_read_without_a_panic() {
-    let body = "<Global>^Iadé</Global>\n<Data name=\"S\">\n<RetrievalCode> s x=\"é&é;\" </RetrievalCode>\n</Data>";
+    let body = "<Global>^IadX</Global>\n<Data name=\"S\">\n<RetrievalCode> s x=\"é&é;\" </RetrievalCode>\n</Data>";
     assert!(check(&udl_sql(body), &[]).is_none());
     assert_eq!(
         code(&check(
@@ -291,7 +291,8 @@ fn a_doubled_quote_inside_a_parameter_value_does_not_end_it() {
     );
     let r = check(&location, &[]);
     assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{r:?}");
-    assert_eq!(r.as_ref().unwrap()["global"], "^ROUTINE", "{r:?}");
+    // Refused whole as an extended reference, so the reported global is the raw value.
+    assert_eq!(r.as_ref().unwrap()["global"], "^|\"%SYS\"|ROUTINE", "{r:?}");
     let default = udl_default("<DataLocation>^IadOk.D</DataLocation>").replace(
         "Property Name",
         "Parameter DEFAULTGLOBAL = \"^|\"\"%SYS\"\"|ROUTINE\";\n\nProperty Name",
@@ -358,4 +359,123 @@ fn an_application_global_with_quotes_in_its_subscript_still_passes() {
         "Property Body As %Stream.GlobalCharacter(LOCATION = \"^IadSec.Notes(\"\"body\"\")\");",
     );
     assert_eq!(code(&check(&text, &[])), "<passed>");
+}
+
+// ── Frank's review of 1.7.2 (2026-11-16): B1 allowlist, B2 quote-aware qualifier ────────────────
+
+/// B1. The gate used to refuse only `{` and `@`; a value it could not reduce to a name counted as
+/// "no global". A Global, location or DEFAULTGLOBAL value must now be a plain `^name` with optional
+/// subscripts, and anything else is refused as unreadable.
+#[test]
+fn a_global_value_that_is_not_a_plain_name_is_refused() {
+    for value in [
+        "$$$GlobalName",
+        "^$$$GlobalName",
+        "##expression(\"^ROUTINE\")",
+        "$Name(^IadX)",
+        "^$ROUTINE",
+        "^ROU_\"TINE\"",
+        "^[\"USER\"]IadX",
+        "^|\"USER\"|IadX",
+        "^||IadX",
+        "^(1)",
+        "^",
+        "IadX D",
+        "^IadX\"",
+    ] {
+        let map = format!("<Global>{value}</Global>");
+        let r = check(&udl_sql(&map), &[]);
+        assert_eq!(
+            code(&r),
+            "CODE_EDIT_BLOCKED",
+            "<Global>{value}</Global>: {r:?}"
+        );
+        let loc = udl_default(&format!("<DataLocation>{value}</DataLocation>"));
+        let r = check(&loc, &[]);
+        assert_eq!(
+            code(&r),
+            "CODE_EDIT_BLOCKED",
+            "<DataLocation>{value}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_defaultglobal_that_is_not_a_plain_name_is_refused() {
+    for value in [
+        "$$$Name",
+        "^[\"USER\"]IadX",
+        "^|\"USER\"|IadX",
+        "^$ROUTINE",
+        "$Name(1)",
+    ] {
+        let doc = format!(
+            "Class IadSec.Probe Extends %Persistent\n{{\n\nParameter DEFAULTGLOBAL = {value};\n\n}}\n"
+        );
+        let r = check(&doc, &[]);
+        assert_eq!(
+            code(&r),
+            "CODE_EDIT_BLOCKED",
+            "DEFAULTGLOBAL = {value}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_storage_region_with_a_preprocessor_form_or_an_indirect_reference_is_refused() {
+    for body in [
+        "<Data name=\"S\">\n<RetrievalCode> s {S}=$G(^IadX($$$K))</RetrievalCode>\n</Data>",
+        "<Data name=\"S\">\n<RetrievalCode> s {S}=##expression(\"1\")</RetrievalCode>\n</Data>",
+        "<Data name=\"S\">\n<RetrievalCode> s {S}=$G(^$ROUTINE(\"x\"))</RetrievalCode>\n</Data>",
+        "<Data name=\"S\">\n<RetrievalCode> s {S}=$G(^|\"a|b\"|IadX(1))</RetrievalCode>\n</Data>",
+        "<Data name=\"S\">\n<RetrievalCode> s {S}=$G(^[\"a\"]IadX(1))</RetrievalCode>\n</Data>",
+    ] {
+        let doc = udl_sql(&format!("<Global>^IadX</Global>\n{body}"));
+        let r = check(&doc, &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{body}: {r:?}");
+    }
+}
+
+#[test]
+fn plain_application_globals_still_pass() {
+    for value in [
+        "^IadX",
+        "^IadX(1)",
+        "^IadX(\"a\",2)",
+        "^%IadX",
+        "^Sample.PersonD",
+        "^Sample.Person.Detail1",
+    ] {
+        let r = check(&udl_sql(&format!("<Global>{value}</Global>")), &[]);
+        assert!(r.is_none(), "<Global>{value}</Global> should pass: {r:?}");
+        let r = check(
+            &udl_default(&format!("<DataLocation>{value}</DataLocation>")),
+            &[],
+        );
+        assert!(
+            r.is_none(),
+            "<DataLocation>{value}</DataLocation> should pass: {r:?}"
+        );
+    }
+    let doc = "Class IadSec.Probe Extends %Persistent\n{\n\nParameter DEFAULTGLOBAL = \"^IadSecProbe\";\n\n}\n";
+    assert!(check(doc, &[]).is_none());
+}
+
+/// B2. The qualifier skip stopped at the first `|` or `]` even inside a string, so a name behind a
+/// qualifier whose string held that character was read off the wrong offset.
+#[test]
+fn a_qualifier_with_a_delimiter_in_a_string_does_not_hide_the_name() {
+    for value in [
+        "^|\"a|b\"|ROUTINE",
+        "^[\"a]b\"]ROUTINE",
+        "^|\"a\"\"|b\"|ROUTINE",
+        "^[\"a\"\"]b\"]rOBJ",
+    ] {
+        let r = check(&udl_sql(&format!("<Global>{value}</Global>")), &[]);
+        assert_eq!(
+            code(&r),
+            "CODE_EDIT_BLOCKED",
+            "<Global>{value}</Global>: {r:?}"
+        );
+    }
 }

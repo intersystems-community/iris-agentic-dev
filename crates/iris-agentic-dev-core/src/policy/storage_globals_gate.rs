@@ -20,9 +20,11 @@
 //! ObjectScript's doubled `""` inside it, and is unescaped before it is judged.
 //!
 //! Each name is refused if it is a code-storage global (the code-edit gate's own list, a fixed
-//! rule) or on the system or the server's blocklist. A storage global named through indirection
-//! (`@`), or a parameter given as a braced compile-time expression (`{"^ROU"_"TINE"}`), is
-//! refused, because nothing here can say which global it is.
+//! rule) or on the system or the server's blocklist. A value is judged only if it is a plain
+//! `^name` with optional subscripts; anything else is refused, because nothing here can say which
+//! global it is: indirection (`@`), a braced compile-time expression (`{"^ROU"_"TINE"}`), a macro
+//! or `##` form, a function, a concatenation, an extended (`^|ns|`, `^["ns"]`) or implied-namespace
+//! reference. A storage region that holds one of those forms anywhere is refused too.
 //!
 //! The check is lexical, like the code-edit gate. Map code that builds a global name at run time
 //! (`Xecute`, concatenation under `@`) gets past it; the boundary that holds is the service
@@ -81,6 +83,11 @@ fn named_globals(content: &str) -> Vec<(String, String)> {
         let decoded = decode_xml_text(region);
         out.extend(global_tag_values(&decoded));
         out.extend(
+            unreadable_forms(&decoded)
+                .into_iter()
+                .map(|form| ("Storage".to_string(), form.to_string())),
+        );
+        out.extend(
             extract_globals(&decoded)
                 .into_iter()
                 .map(|name| ("Storage".to_string(), format!("^{name}"))),
@@ -133,6 +140,17 @@ fn judge(
             "names its global through indirection, so the global it reaches cannot be checked",
         ));
     }
+    if !is_plain_reference(raw) {
+        return Some(refusal(
+            source,
+            raw,
+            "not a plain global name",
+            server,
+            doc_name,
+            "is not a plain `^name` (a macro, a function, an extended or implied-namespace \
+             reference, or a name built from parts), so the global it reaches cannot be checked",
+        ));
+    }
     let reference = if raw.starts_with('^') {
         raw.to_string()
     } else {
@@ -157,6 +175,46 @@ fn judge(
         }
     }
     None
+}
+
+/// A global reference an agent-written class may name in storage: an optional `^`, a literal
+/// name (`%` first or a letter, then letters, digits and dots) and optional subscripts. A
+/// preprocessor form, a function, an extended (`^|ns|`, `^[ns]`) or implied-namespace reference,
+/// a concatenation or a naked reference is not plain, and nothing here can say which global it
+/// reaches.
+fn is_plain_reference(raw: &str) -> bool {
+    static PLAIN: OnceLock<Regex> = OnceLock::new();
+    let plain = regex(
+        &PLAIN,
+        r"(?s)^\^?%?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\(.*\))?$",
+    );
+    plain.is_match(raw) && !raw.contains("$$$") && !raw.contains("##")
+}
+
+/// The forms in a storage region that hide which global is meant, each as a value `judge` refuses:
+/// a macro or preprocessor form (`$$$`, `##`, a `#` directive) and a reference that is not a name
+/// (`^$`, `^|`, `^[`, `^@`, `^(`).
+fn unreadable_forms(decoded: &str) -> Vec<&'static str> {
+    static DIRECTIVE: OnceLock<Regex> = OnceLock::new();
+    let directive = regex(&DIRECTIVE, r"(?m)^[ \t]*#");
+    let mut out = Vec::new();
+    for (needle, shown) in [
+        ("$$$", "$$$"),
+        ("##", "##"),
+        ("^$", "^$"),
+        ("^|", "^|"),
+        ("^[", "^["),
+        ("^@", "^@"),
+        ("^(", "^("),
+    ] {
+        if decoded.contains(needle) {
+            out.push(shown);
+        }
+    }
+    if directive.is_match(decoded) {
+        out.push("#");
+    }
+    out
 }
 
 fn refusal(
