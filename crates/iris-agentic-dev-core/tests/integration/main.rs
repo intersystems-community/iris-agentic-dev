@@ -47,6 +47,7 @@ mod test_coverage_dispatch_141_live;
 mod test_coverage_live;
 mod test_creds_141_live;
 mod test_csp_password_172_live;
+mod test_csp_service_password_172_live;
 mod test_debug_source_map_171_live;
 mod test_delete_callback_oid_live;
 mod test_discovery_docker_live;

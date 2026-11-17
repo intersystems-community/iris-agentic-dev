@@ -29,7 +29,7 @@ async fn an_entry_with_a_wrong_password_does_not_ride_the_operators_session() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(52780);
     let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
-    let pass = std::env::var("IRIS_PASSWORD").unwrap_or_else(|_| "SYS".into());
+    let pass = std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the live IRIS");
     let conn = IrisConnection::new(
         format!("http://{host}:{port}"),
         "USER",
@@ -76,5 +76,10 @@ async fn an_entry_with_a_wrong_password_does_not_ride_the_operators_session() {
     assert_ne!(
         rode["success"], true,
         "the wrong password ran as the operator's account through its session: {rode}"
+    );
+    // The refusal is IRIS's authentication answer, not some other failure.
+    assert!(
+        rode.to_string().contains("401"),
+        "the wrong password was not refused with IRIS's 401: {rode}"
     );
 }

@@ -134,8 +134,7 @@ async fn skill_list_falls_back_to_the_terminal_when_nothing_answers_on_the_web_p
     assert_eq!(found["description"], "fallback synthesized");
 }
 
-/// Atelier answered and refused the read (here: an account IRIS does not have; a wrong password
-/// for `_SYSTEM` is not one, because the process's CSP session for `_SYSTEM` still answers). That
+/// Atelier answered and refused the read (here: an account IRIS does not have). That
 /// is not a server without a web server, so `skill_list` does not read `^SKILLS` another way: it
 /// says the source was not searched, and why.
 #[tokio::test]
