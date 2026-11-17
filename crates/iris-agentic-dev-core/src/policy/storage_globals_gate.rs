@@ -51,8 +51,11 @@ const GLOBAL_TAGS: &[&str] = &[
     "Location",
 ];
 
-/// Suffixes IRIS appends to `DEFAULTGLOBAL` for data, index, stream and counter locations.
-const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S", "C"];
+/// Suffixes IRIS appends to `DEFAULTGLOBAL`: `D`, `I`, `S` and `C` for the standard names, and for
+/// `USEEXTENTSET = 1` the extent's own global (`""`), numbered data and index globals (`.1`, `.2`,
+/// ...) and `.I` and `.S`. Measured on `iris-dev-iris` (2026.2) for `^IadX172Ext`: `^IadX172Ext`,
+/// `^IadX172Ext.1`, `^IadX172Ext.2`, `^IadX172Ext.I`, `^IadX172Ext.S`.
+const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S", "C", ".1", ".2", ".I", ".S", ".C"];
 
 /// Refuse a class document whose storage names a code-storage or blocklisted global.
 ///

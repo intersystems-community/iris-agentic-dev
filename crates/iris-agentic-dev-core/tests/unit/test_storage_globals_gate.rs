@@ -669,3 +669,24 @@ fn a_class_is_read_under_any_document_name() {
     let routine = "ROUTINE R\nR ; Storage Default\n Quit\n";
     assert!(check_storage_globals(routine, "R.mac", &[], "s1").is_none());
 }
+
+/// M4 (Frank's 1.7.2 review), the USEEXTENTSET forms. Measured on `iris-dev-iris` (2026.2), a class
+/// with `Parameter USEEXTENTSET = 1` and `Parameter DEFAULTGLOBAL = "^IadX172Ext"` got
+/// `ExtentLocation ^IadX172Ext`, `DataLocation` and `IdLocation ^IadX172Ext.1`, index globals
+/// `^IadX172Ext.2`, `.3`, ..., `IndexLocation ^IadX172Ext.I` and `StreamLocation ^IadX172Ext.S`. A
+/// default global that is not itself a code-storage global can still produce one: `^IRIS.Sys`
+/// gives `^IRIS.Sys.1`, `^IRIS.Sys.I` and `^IRIS.Sys.S`, which the `^IRIS.Sys.*` rule names.
+#[test]
+fn a_defaultglobal_whose_extent_set_names_are_code_storage_is_refused() {
+    for value in ["^IRIS.Sys", "^IRIS.SysLog", "^SYS", "^SYSTEM"] {
+        let doc = format!(
+            "Class IadSec.Probe Extends %Persistent\n{{\n\nParameter USEEXTENTSET = 1;\n\n\
+             Parameter DEFAULTGLOBAL = \"{value}\";\n\n}}\n"
+        );
+        let r = check(&doc, &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{value}: {r:?}");
+    }
+    let ok = "Class IadSec.Probe Extends %Persistent\n{\n\nParameter USEEXTENTSET = 1;\n\n\
+              Parameter DEFAULTGLOBAL = \"^IadX172Ext\";\n\n}\n";
+    assert!(check(ok, &[]).is_none(), "an application global still passes");
+}
