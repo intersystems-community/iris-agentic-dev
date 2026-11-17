@@ -528,3 +528,11 @@ fn the_name_is_carried_as_one_quoted_expression() {
     assert!(read_code("A\"B.cls").starts_with("Set d=\"A\"\"B.cls\" "));
     assert!(list_code("A\"B*").contains("rs.Execute(\"A\"\"B*\",1,1,1,1,0,0)"));
 }
+
+/// M5: class XML behind a byte-order mark or a comment still names its includes.
+#[test]
+fn class_xml_behind_a_bom_names_its_includes() {
+    let xml = "\u{feff}<!-- c -->\n<Export><Class name=\"My.X\"><IncludeCode>MyInc</IncludeCode>\
+               </Class></Export>";
+    assert_eq!(included_documents(xml, "My.X.cls"), ["MyInc.inc"]);
+}

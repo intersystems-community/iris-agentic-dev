@@ -534,10 +534,31 @@ fn refusal(content: &str, doc_name: &str, hit: &Hit) -> serde_json::Value {
     })
 }
 
-/// Class XML begins with an XML declaration or an `<Export>` root.
+/// Class XML begins with an XML declaration or an `<Export>` root, after any byte-order mark,
+/// white space, comments and processing instructions. Telling it from UDL by its first bytes alone
+/// sent XML behind a BOM or a comment to the UDL scanner, which reads none of its elements.
 fn looks_like_class_xml(content: &str) -> bool {
-    let head = content.trim_start().to_ascii_lowercase();
-    head.starts_with("<?xml") || head.starts_with("<export")
+    let mut rest = content.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("<?xml")
+            || lower.starts_with("<export")
+            || lower.starts_with("<!doctype")
+        {
+            return true;
+        }
+        let (open, close) = if rest.starts_with("<!--") {
+            ("<!--", "-->")
+        } else if rest.starts_with("<?") {
+            ("<?", "?>")
+        } else {
+            return false;
+        };
+        match rest[open.len()..].find(close) {
+            Some(k) => rest = rest[open.len() + k + close.len()..].trim_start(),
+            None => return false,
+        }
+    }
 }
 
 fn regex(slot: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {

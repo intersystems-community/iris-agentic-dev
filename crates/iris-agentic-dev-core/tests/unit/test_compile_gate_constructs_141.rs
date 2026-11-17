@@ -362,3 +362,25 @@ fn the_refusal_names_the_construct_and_the_fix() {
         "{rem}"
     );
 }
+
+/// M5 (Frank's 1.7.2 review). Class XML behind a byte-order mark or a comment went to the UDL
+/// scanner, which reads none of its elements. Both scanners run on every class document now.
+#[test]
+fn class_xml_behind_a_bom_or_a_comment_is_still_refused() {
+    let body =
+        "<Method name=\"G\"><ClassMethod>1</ClassMethod><CodeMode>objectgenerator</CodeMode>\n\
+                <Implementation><![CDATA[ Quit $$$OK ]]></Implementation></Method>";
+    for prefix in ["\u{feff}", "<!-- note -->\n", "\u{feff}<!-- note -->\n"] {
+        let xml = format!("{prefix}{}", xml_class(body));
+        assert_refused!(&xml, "My.X.cls");
+    }
+    // The twin: the same wrappers around a harmless method pass.
+    let ok = "<Method name=\"G\"><Implementation><![CDATA[ Quit 1 ]]></Implementation></Method>";
+    for prefix in ["", "\u{feff}", "<!-- note -->\n"] {
+        let xml = format!("{prefix}{}", xml_class(ok));
+        assert!(
+            check_compile_time_code_mode(&xml, "My.X.cls").is_none(),
+            "{prefix:?}"
+        );
+    }
+}
