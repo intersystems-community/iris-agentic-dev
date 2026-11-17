@@ -557,3 +557,115 @@ fn every_storage_location_element_and_suffix_is_read() {
     let r = check(doc, &[]);
     assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{r:?}");
 }
+
+/// T1 (Frank's 1.7.2 review): the target's `globalBlocklist` reaches the gate through `iris_doc`,
+/// and the gate runs with the compile-time gate switched off. Nothing listens on port 9: a
+/// refusal comes before any request, and a class that is let through fails on the connection.
+#[tokio::test]
+async fn iris_doc_judges_a_class_against_the_targets_blocklist_with_the_compile_gate_off() {
+    use iris_agentic_dev_core::iris::config_sources::{
+        ConfigSnapshot, LoadInputs, CONFIG_FILE_NAME,
+    };
+    use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
+    use iris_agentic_dev_core::skills::SkillRegistry;
+    use iris_agentic_dev_core::tools::{IrisTools, Toolset};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let (home, proj) = (root.join("home"), root.join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(
+        home.join(CONFIG_FILE_NAME),
+        "write_tools_enabled = true\ndestructive_tools_enabled = true\n\n\
+         [policy.default]\nmcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\n\
+         dataPolicy = \"allow\"\ncompileTimeGate = false\nglobalBlocklist = [\"^IadSecret*\"]\n",
+    )
+    .unwrap();
+    let inputs = LoadInputs {
+        cwd: proj,
+        home: Some(home),
+        ..Default::default()
+    };
+    let snapshot = ConfigSnapshot::load(&inputs);
+    let declared = snapshot.declared_gates();
+    let conn = IrisConnection::new(
+        "http://127.0.0.1:9",
+        "USER",
+        "u",
+        "p",
+        DiscoverySource::ExplicitFlag,
+    );
+    let t = IrisTools::with_registry_and_toolset(
+        Some(conn),
+        SkillRegistry::new(),
+        Toolset::Merged,
+        None,
+        None,
+        true,
+        declared,
+    )
+    .unwrap();
+    t.set_config(inputs, snapshot);
+
+    let put = |map: &str| {
+        t.call_gated(
+            "iris_doc",
+            serde_json::json!({"mode": "put", "name": DOC, "content": udl_sql(map),
+                "namespace": "USER"}),
+        )
+    };
+    let body = |r: Result<rmcp::model::CallToolResult, String>| -> Value {
+        serde_json::from_str(&r.unwrap().content[0].as_text().unwrap().text).unwrap()
+    };
+    let blocked = body(put("<Global>^IadSecretX</Global>").await);
+    assert_eq!(blocked["error_code"], "SYSTEM_BLOCKLIST", "{blocked}");
+    let code_storage = body(put("<Global>^ROUTINE</Global>").await);
+    assert_eq!(
+        code_storage["error_code"], "CODE_EDIT_BLOCKED",
+        "{code_storage}"
+    );
+    let fine = body(put("<Global>^IadFine</Global>").await);
+    assert!(
+        !fine.to_string().contains("CODE_EDIT_BLOCKED")
+            && !fine.to_string().contains("SYSTEM_BLOCKLIST"),
+        "an application global was refused: {fine}"
+    );
+}
+
+/// L1. A comment between `Storage <name>` and its `{` must not hide the block.
+#[test]
+fn a_comment_between_the_storage_header_and_its_brace_does_not_hide_the_block() {
+    for gap in [
+        "\n// a note\n",
+        "\n/// a note\n",
+        "\n/* a note */\n",
+        " // note\n",
+    ] {
+        let doc = format!(
+            "Class IadSec.Probe Extends %Persistent\n{{\n\nProperty Name As %String;\n\n\
+             Storage Default{gap}{{\n<DataLocation>^ROUTINE</DataLocation>\n}}\n\n}}\n"
+        );
+        let r = check(&doc, &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{gap:?}: {r:?}");
+    }
+}
+
+/// L2. The gate keyed on the document name ending `.cls`. A class document is read whatever it is
+/// called, so a name Atelier normalizes (trailing space or dot) or a wrong extension is no way
+/// round it; a routine is still left alone.
+#[test]
+fn a_class_is_read_under_any_document_name() {
+    let doc = udl_default("<DataLocation>^ROUTINE</DataLocation>");
+    for name in [
+        "IadSec.Probe.cls ",
+        "IadSec.Probe.cls.",
+        "IadSec.Probe.CLS",
+        "IadSec.Probe.txt",
+    ] {
+        let r = check_storage_globals(&doc, name, &[], "s1");
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{name}: {r:?}");
+    }
+    let routine = "ROUTINE R\nR ; Storage Default\n Quit\n";
+    assert!(check_storage_globals(routine, "R.mac", &[], "s1").is_none());
+}

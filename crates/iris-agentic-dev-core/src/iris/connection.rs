@@ -312,6 +312,9 @@ pub struct MemberExec {
     pub container: Option<String>,
     /// Require a known SSH host key (`StrictHostKeyChecking=yes`) instead of accepting a new one.
     pub ssh_strict: bool,
+    /// Set on the connection a call that names a pool member runs against: it reads no
+    /// `IRIS_CONTAINER` (see [`IrisConnection::default_container`]).
+    pub named_member: bool,
     /// Set on a service account's connection: the user every generated class must report running
     /// as (`$USERNAME`). A different answer is an error, whichever tool made the call.
     pub expect_user: Option<String>,
@@ -384,8 +387,17 @@ impl IrisConnection {
     /// The container this connection's docker leg runs in: the one a configuration file named for
     /// it (`member.container`), else `IRIS_CONTAINER`. A file's container is data on the
     /// connection, and outranks the launch environment as the rest of the file's connection does.
+    ///
+    /// A named pool member never inherits `IRIS_CONTAINER` (FR-009): code that ran in the
+    /// operator's container as its OS user, for a server that has none of its own, is the one thing
+    /// the account's gates cannot see.
     pub fn default_container(&self) -> Option<String> {
-        non_blank(self.member.container.clone()).or_else(container_from_env)
+        let own = non_blank(self.member.container.clone());
+        if self.member.named_member {
+            own
+        } else {
+            own.or_else(container_from_env)
+        }
     }
 }
 

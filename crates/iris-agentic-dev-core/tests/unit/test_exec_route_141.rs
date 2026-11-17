@@ -345,3 +345,60 @@ fn a_named_server_that_cannot_be_reached_still_goes_to_docker() {
         FallbackDecision::Docker
     );
 }
+
+// ── F2 (Frank's 1.7.2 review): a pool member never inherits IRIS_CONTAINER ──────────────────────
+//
+// `IrisConnection::execute` (the skills fallback, `iris_compile force_writable`, `skill_forget`,
+// the stored-source check) read `IRIS_CONTAINER` for any connection and ran as the container's OS
+// user, so a named server with no container of its own ran in the operator's.
+
+#[test]
+fn a_named_members_connection_does_not_read_iris_container() {
+    use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
+    use iris_agentic_dev_core::testing::EnvGuard;
+    use iris_agentic_dev_core::tools::target::as_named_member;
+    use std::sync::Arc;
+
+    let mut _env = EnvGuard::new();
+    _env.set("IRIS_CONTAINER", "operators-container");
+    let bare = Arc::new(IrisConnection::new(
+        "http://127.0.0.1:1",
+        "USER",
+        "u",
+        "p",
+        DiscoverySource::EnvVar,
+    ));
+    assert_eq!(
+        bare.default_container().as_deref(),
+        Some("operators-container"),
+        "the default connection and `_env` still read it"
+    );
+    let named = as_named_member(bare.clone(), true);
+    assert_eq!(named.default_container(), None);
+    let refused = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(named.execute("Write 1", "USER"))
+        .expect_err("no container to run in");
+    assert!(refused.to_string().contains("DOCKER_REQUIRED"), "{refused}");
+    let kept = as_named_member(bare, false);
+    assert_eq!(
+        kept.default_container().as_deref(),
+        Some("operators-container")
+    );
+
+    let mut own = IrisConnection::new(
+        "http://127.0.0.1:1",
+        "USER",
+        "u",
+        "p",
+        DiscoverySource::EnvVar,
+    );
+    own.member.container = Some("its-own".into());
+    let own = as_named_member(Arc::new(own), true);
+    assert_eq!(
+        own.default_container().as_deref(),
+        Some("its-own"),
+        "a member's own container still counts"
+    );
+}

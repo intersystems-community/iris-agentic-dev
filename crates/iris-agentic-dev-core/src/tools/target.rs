@@ -373,6 +373,18 @@ pub fn same_instance(a: &str, b: &str) -> bool {
     }
 }
 
+/// The connection a call that names a pool member runs against. For a real member (not `_env`, not
+/// a name for the default's address) it is marked so that [`IrisConnection::default_container`]
+/// reads only the member's own container.
+pub fn as_named_member(conn: Arc<IrisConnection>, member: bool) -> Arc<IrisConnection> {
+    if !member {
+        return conn;
+    }
+    let mut owned = (*conn).clone();
+    owned.member.named_member = true;
+    Arc::new(owned)
+}
+
 /// The role and `[instance.*]` key of a connection (R1 D5).
 ///
 /// In operate mode the connection is matched against the declared instances by container name or
@@ -1604,6 +1616,7 @@ impl IrisTools {
         } else {
             IdentityTarget::Member
         };
+        let conn = as_named_member(conn, matches!(id_target, IdentityTarget::Member));
         let identity = self.identity_for(&conn, name, id_target, wants_service);
         let route = exec::route_for_connection(
             &conn,

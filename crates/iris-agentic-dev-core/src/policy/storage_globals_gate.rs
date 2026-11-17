@@ -64,7 +64,7 @@ pub fn check_storage_globals(
     blocklist: &[String],
     server: &str,
 ) -> Option<Value> {
-    if !doc_name.to_ascii_lowercase().ends_with(".cls") {
+    if !is_class_document(content, doc_name) {
         return None;
     }
     // A DTD can define an entity that the parser expands and this reader does not, so a document
@@ -86,6 +86,22 @@ pub fn check_storage_globals(
     named_globals(content)
         .into_iter()
         .find_map(|(source, raw)| judge(&source, &raw, blocklist, server, doc_name))
+}
+
+/// Whether `content` is read as a class: its name ends `.cls` (after the trailing space or dots
+/// Atelier drops), or it says it is one. A class document under another name is still a class to
+/// whatever compiles it, so the name alone is no way round the gate.
+fn is_class_document(content: &str, doc_name: &str) -> bool {
+    static CLASS: OnceLock<Regex> = OnceLock::new();
+    let name = doc_name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name.ends_with(".cls") {
+        return true;
+    }
+    let says_class = regex(
+        &CLASS,
+        r"(?im)^[ \t]*class[ \t]+[%\w.]+|<Class\b[^>]*\bname\s*=",
+    );
+    says_class.is_match(content)
 }
 
 /// `(where, reference)` for every global the class names in storage, `DEFAULTGLOBAL` and stream
@@ -282,7 +298,11 @@ fn regex(slot: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 /// never closes is read to the end of the document. Over-reading is the safe side.
 fn udl_storage_regions(content: &str) -> Vec<&str> {
     static HEADER: OnceLock<Regex> = OnceLock::new();
-    let header = regex(&HEADER, r"(?im)^[ \t]*storage[ \t]+[^\s{]+[^\r\n{]*\s*\{");
+    // Comments (`//`, `///`, `/* */`) may sit between the name and the brace.
+    let header = regex(
+        &HEADER,
+        r"(?im)^[ \t]*storage[ \t]+[^\s{]+[^\r\n{]*(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*\{",
+    );
     header
         .find_iter(content)
         .map(|m| {
