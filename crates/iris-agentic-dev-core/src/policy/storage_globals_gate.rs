@@ -45,10 +45,14 @@ const GLOBAL_TAGS: &[&str] = &[
     "IndexLocation",
     "StreamLocation",
     "CounterLocation",
+    "ExtentLocation",
+    "VersionLocation",
+    // An index's own location.
+    "Location",
 ];
 
-/// Suffixes IRIS appends to `DEFAULTGLOBAL` for data, index and stream locations.
-const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S"];
+/// Suffixes IRIS appends to `DEFAULTGLOBAL` for data, index, stream and counter locations.
+const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S", "C"];
 
 /// Refuse a class document whose storage names a code-storage or blocklisted global.
 ///
@@ -63,6 +67,22 @@ pub fn check_storage_globals(
     if !doc_name.to_ascii_lowercase().ends_with(".cls") {
         return None;
     }
+    // A DTD can define an entity that the parser expands and this reader does not, so a document
+    // that declares one is refused rather than read.
+    let lower = content.to_ascii_lowercase();
+    for declaration in ["<!doctype", "<!entity"] {
+        if lower.contains(declaration) {
+            return Some(refusal(
+                "DTD",
+                declaration,
+                "a DTD declaration",
+                server,
+                doc_name,
+                "declares a DTD or an entity, which the parser would expand into text this check \
+                 does not read",
+            ));
+        }
+    }
     named_globals(content)
         .into_iter()
         .find_map(|(source, raw)| judge(&source, &raw, blocklist, server, doc_name))
@@ -76,7 +96,10 @@ fn named_globals(content: &str) -> Vec<(String, String)> {
     // finds nothing in the other form, so the union over-reads, which is the safe side.
     let mut regions = xml_storage_regions(content);
     regions.extend(udl_storage_regions(content));
+    // The XML reader runs on the text as written and as a parser would see it, so a name or value
+    // written with character references is read either way.
     let mut params = xml_parameters(content);
+    params.extend(xml_parameters(&decode_xml_text(content)));
     params.extend(udl_parameters(content));
     let mut out = Vec::new();
     for region in regions {
@@ -424,7 +447,10 @@ fn xml_element_end(body: &str, closer: &str) -> usize {
         if lower[i..].starts_with(closer) {
             return i;
         }
-        if body[i..].starts_with("<![CDATA[") || body[i..].starts_with("<!--") {
+        if body[i..].starts_with("<![CDATA[")
+            || body[i..].starts_with("<!--")
+            || body[i..].starts_with("<?")
+        {
             match skip_markup(body, i) {
                 Some(Markup::Skip(to)) => {
                     i = to;
@@ -456,6 +482,13 @@ fn decode_xml_text(text: &str) -> String {
         if let Some(inner) = rest.strip_prefix("<!--") {
             let (_, used) = until_close(inner, "-->");
             i += "<!--".len() + used;
+            continue;
+        }
+        if let Some(inner) = rest.strip_prefix("<?") {
+            // A processing instruction is dropped by a parser, so text on both sides of one is
+            // one name.
+            let (_, used) = until_close(inner, "?>");
+            i += "<?".len() + used;
             continue;
         }
         if rest.starts_with('&') {
@@ -513,6 +546,10 @@ fn global_tag_values(decoded: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What `judge` is handed for a parameter typed `COSEXPRESSION`: IRIS evaluates its value as an
+/// expression, so the global it names cannot be read from the text.
+const EVALUATED_PARAMETER: &str = "{COSEXPRESSION}";
+
 /// `DEFAULTGLOBAL` and `LOCATION` values in a UDL class.
 fn udl_parameters(content: &str) -> Vec<(String, String)> {
     static DEFAULT: OnceLock<Regex> = OnceLock::new();
@@ -528,7 +565,15 @@ fn udl_parameters(content: &str) -> Vec<(String, String)> {
         &LOCATION,
         r#"(?i)\b(LOCATION)\s*=\s*(?:"((?:[^"]|"")*)"|(\{[^}]*\}?)|([^,)\s]+))"#,
     );
+    static EVALUATED: OnceLock<Regex> = OnceLock::new();
+    let evaluated = regex(
+        &EVALUATED,
+        r"(?im)^[ \t]*parameter[ \t]+(DEFAULTGLOBAL)\b[^=;{]*\bCOSEXPRESSION\b",
+    );
     let mut out = Vec::new();
+    for c in evaluated.captures_iter(content) {
+        out.push((c[1].to_ascii_uppercase(), EVALUATED_PARAMETER.to_string()));
+    }
     for re in [default, location] {
         for c in re.captures_iter(content) {
             let value = match (c.get(2), c.get(3), c.get(4)) {
@@ -557,11 +602,17 @@ fn xml_parameters(content: &str) -> Vec<(String, String)> {
         &VALUE,
         r#"(?is)\bvalue\s*=\s*"([^"]*)"|\bvalue\s*=\s*'([^']*)'"#,
     );
-    let default = regex(&DEFAULT, r"(?is)<Default>(.*?)</Default>");
+    // `<Default>` may carry attributes (`xml:space`) or space before its `>`; an `<Expression>` is
+    // evaluated by IRIS at compile time.
+    let default = regex(
+        &DEFAULT,
+        r"(?is)<(?:Default|Expression)\b[^>]*>(.*?)</(?:Default|Expression)\s*>",
+    );
     let mut out = Vec::new();
     for c in param.captures_iter(content) {
         let name = c[1].to_ascii_uppercase();
         let open = c.get(0).expect("match");
+        let mut evaluated = open.as_str().to_ascii_lowercase().contains("cosexpression");
         if let Some(v) = value.captures(open.as_str()) {
             let v = v.get(1).or_else(|| v.get(2)).map_or("", |m| m.as_str());
             out.push((name.clone(), v.to_string()));
@@ -569,9 +620,14 @@ fn xml_parameters(content: &str) -> Vec<(String, String)> {
         if !open.as_str().ends_with("/>") {
             let body = &content[open.end()..];
             let body = &body[..xml_element_end(body, "</parameter")];
+            evaluated |= body.to_ascii_lowercase().contains("cosexpression");
             for d in default.captures_iter(body) {
                 out.push((name.clone(), d[1].to_string()));
             }
+        }
+        if evaluated {
+            // The value is an expression IRIS evaluates, whatever it looks like.
+            out.push((name, EVALUATED_PARAMETER.to_string()));
         }
     }
     out

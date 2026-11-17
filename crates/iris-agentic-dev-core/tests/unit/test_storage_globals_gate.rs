@@ -479,3 +479,81 @@ fn a_qualifier_with_a_delimiter_in_a_string_does_not_hide_the_name() {
         );
     }
 }
+
+// ── Frank's review of 1.7.2, should-fix items M1 to M4 ──────────────────────────────────────────
+
+fn xml_class(inside_class: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Export generator=\"IRIS\" version=\"26\">\n\
+         <Class name=\"IadSec.Probe\">\n<Super>%Persistent</Super>\n{inside_class}\n</Class>\n</Export>\n"
+    )
+}
+
+fn xml_storage(body: &str) -> String {
+    xml_class(&format!(
+        "<Storage name=\"Default\">\n<Type>%Storage.Persistent</Type>\n{body}\n</Storage>"
+    ))
+}
+
+/// M1. A processing instruction is dropped by an XML parser. One inside a name splits it in two,
+/// and one holding `</Storage>` ends the region early.
+#[test]
+fn a_processing_instruction_does_not_split_a_name_or_end_the_region() {
+    let split = xml_storage("<DataLocation>^ROU<?x y?>TINE</DataLocation>");
+    assert_eq!(code(&check(&split, &[])), "CODE_EDIT_BLOCKED", "split name");
+    let early = xml_storage("<?x </Storage> ?>\n<DataLocation>^ROUTINE</DataLocation>");
+    assert_eq!(code(&check(&early, &[])), "CODE_EDIT_BLOCKED", "early end");
+}
+
+/// M2. A DTD can define an entity the parser expands and this reader does not.
+#[test]
+fn a_class_xml_with_a_doctype_or_entity_declaration_is_refused() {
+    let doc = format!(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE Export [<!ENTITY r \"ROUTINE\">]>\n{}",
+        xml_storage("<DataLocation>^&r;</DataLocation>").replacen(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "",
+            1
+        )
+    );
+    assert_eq!(code(&check(&doc, &[])), "CODE_EDIT_BLOCKED");
+    let lower = doc.replace("DOCTYPE", "doctype");
+    assert_eq!(code(&check(&lower, &[])), "CODE_EDIT_BLOCKED");
+}
+
+/// M3. Parameter forms the reader missed: `<Default>` with attributes or space, an encoded name,
+/// and an expression that IRIS evaluates.
+#[test]
+fn class_xml_parameter_forms_are_all_read() {
+    for param in [
+        "<Parameter name=\"DEFAULTGLOBAL\"><Default xml:space=\"preserve\">^ROUTINE</Default></Parameter>",
+        "<Parameter name=\"DEFAULTGLOBAL\"><Default >^ROUTINE</Default></Parameter>",
+        "<Parameter name=\"DEFAULT&#71;LOBAL\"><Default>^ROUTINE</Default></Parameter>",
+        "<Parameter name=\"DEFAULTGLOBAL\"><Expression>\"^ROU\"_\"TINE\"</Expression></Parameter>",
+        "<Parameter name=\"DEFAULTGLOBAL\" type=\"COSEXPRESSION\"><Default>x</Default></Parameter>",
+    ] {
+        let r = check(&xml_class(param), &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{param}: {r:?}");
+    }
+    let udl = "Class IadSec.Probe Extends %Persistent\n{\n\nParameter DEFAULTGLOBAL As COSEXPRESSION = \"x\";\n\n}\n";
+    assert_eq!(code(&check(udl, &[])), "CODE_EDIT_BLOCKED");
+}
+
+/// M4. Storage locations the reader skipped, and the counter global's suffix.
+#[test]
+fn every_storage_location_element_and_suffix_is_read() {
+    for tag in [
+        "Location",
+        "ExtentLocation",
+        "VersionLocation",
+        "CounterLocation",
+    ] {
+        let r = check(&xml_storage(&format!("<{tag}>^ROUTINE</{tag}>")), &[]);
+        assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{tag}: {r:?}");
+    }
+    // `^rMA` plus the counter suffix `C` is `^rMAC`, a code global.
+    let doc =
+        "Class IadSec.Probe Extends %Persistent\n{\n\nParameter DEFAULTGLOBAL = \"^rMA\";\n\n}\n";
+    let r = check(doc, &[]);
+    assert_eq!(code(&r), "CODE_EDIT_BLOCKED", "{r:?}");
+}
