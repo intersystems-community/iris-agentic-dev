@@ -406,6 +406,11 @@ fn a_defaultglobal_that_is_not_a_plain_name_is_refused() {
         "$$$Name",
         "^[\"USER\"]IadX",
         "^|\"USER\"|IadX",
+        // With USEEXTENTSET the compiler takes a bare qualifier as the database prefix of the
+        // extent global it generates (`CompileStorage`, `%occStorageCompiler`), which reaches
+        // another database.
+        "^|\"%SYS\"|",
+        "^[\"%SYS\"]",
         "^$ROUTINE",
         "$Name(1)",
     ] {
@@ -688,5 +693,8 @@ fn a_defaultglobal_whose_extent_set_names_are_code_storage_is_refused() {
     }
     let ok = "Class IadSec.Probe Extends %Persistent\n{\n\nParameter USEEXTENTSET = 1;\n\n\
               Parameter DEFAULTGLOBAL = \"^IadX172Ext\";\n\n}\n";
-    assert!(check(ok, &[]).is_none(), "an application global still passes");
+    assert!(
+        check(ok, &[]).is_none(),
+        "an application global still passes"
+    );
 }

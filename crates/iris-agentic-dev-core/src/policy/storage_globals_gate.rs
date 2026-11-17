@@ -55,6 +55,10 @@ const GLOBAL_TAGS: &[&str] = &[
 /// `USEEXTENTSET = 1` the extent's own global (`""`), numbered data and index globals (`.1`, `.2`,
 /// ...) and `.I` and `.S`. Measured on `iris-dev-iris` (2026.2) for `^IadX172Ext`: `^IadX172Ext`,
 /// `^IadX172Ext.1`, `^IadX172Ext.2`, `^IadX172Ext.I`, `^IadX172Ext.S`.
+/// The compiler's own source agrees (`%occStorageCompiler`, 2026.3.x): the extent global is
+/// `DEFAULTGLOBAL` itself, registered as `<extent>.1`, with `<extent>.S` for streams; a
+/// `DEFAULTGLOBAL` that is only a database qualifier (`^|"ns"|`) becomes the prefix of a
+/// generated name, and `judge` refuses it with every extended reference.
 const DEFAULT_GLOBAL_SUFFIXES: &[&str] = &["", "D", "I", "S", "C", ".1", ".2", ".I", ".S", ".C"];
 
 /// Refuse a class document whose storage names a code-storage or blocklisted global.
