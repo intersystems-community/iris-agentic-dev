@@ -223,3 +223,28 @@ fn the_password_fingerprint_is_a_full_width_keyed_tag() {
         "an empty password still has a tag of its own"
     );
 }
+
+/// F4 (Frank's 1.7.2 review): a client is kept for the life of the process for each password an
+/// account is asked for, so a loop of `iris_add_server` plus `iris_reload_pool` with new passwords
+/// would grow without limit. An account gets at most 8 distinct passwords' clients; the same
+/// password again is the client it already has.
+#[test]
+fn an_account_holds_a_bounded_number_of_password_clients() {
+    let tls = TlsSetting::default();
+    let base = "http://h172-bound.example:52773";
+    let mut first = None;
+    for i in 0..8 {
+        let c = call_client_ref(&tls, base, "bound", &format!("pw-{i}")).expect("within the bound");
+        first.get_or_insert(c as *const _);
+    }
+    let again = call_client_ref(&tls, base, "bound", "pw-0").expect("a known password");
+    assert_eq!(
+        again as *const _,
+        first.unwrap(),
+        "the same password, the same client"
+    );
+    let err = call_client_ref(&tls, base, "bound", "pw-8").expect_err("a ninth password");
+    assert!(err.to_string().contains("TOO_MANY_CREDENTIALS"), "{err}");
+    // Another account is its own count.
+    assert!(call_client_ref(&tls, base, "other", "pw-0").is_ok());
+}

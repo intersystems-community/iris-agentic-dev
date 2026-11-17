@@ -310,6 +310,9 @@ pub fn external_client() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
+/// How many different passwords one account's call clients are kept for in a process.
+const MAX_PASSWORDS_PER_ACCOUNT: usize = 8;
+
 /// The tool-call client for the account `username` on the server at `base_url`, whose certificate
 /// setting is `tls`, signing in with `password`, for callers that need a borrow
 /// (`IrisTools::http_client`). One is built per (answer, server, account, password) the first time
@@ -336,6 +339,22 @@ pub fn call_client_ref(
     let mut clients = CLIENTS.get_or_init(Default::default).lock().unwrap();
     if let Some(c) = clients.get(&key) {
         return Ok(c);
+    }
+    // A client is never freed, and each password an account is asked for gets one. Bound them, or
+    // a loop of `iris_add_server` and `iris_reload_pool` with new passwords grows without limit.
+    let account = key
+        .rsplit_once('|')
+        .map_or(key.as_str(), |(account, _)| account);
+    let held = clients
+        .keys()
+        .filter(|k| k.rsplit_once('|').is_some_and(|(a, _)| a == account))
+        .count();
+    if held >= MAX_PASSWORDS_PER_ACCOUNT {
+        anyhow::bail!(
+            "TOO_MANY_CREDENTIALS: {username} at {base_url} has been tried with \
+             {MAX_PASSWORDS_PER_ACCOUNT} different passwords in this process. Restart \
+             iris-agentic-dev to try another."
+        );
     }
     let client = client_with_store(
         tls,
