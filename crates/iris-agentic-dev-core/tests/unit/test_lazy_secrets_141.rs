@@ -129,7 +129,8 @@ fn the_first_use_of_a_member_reads_that_members_secrets_and_no_others() {
         assert_eq!(prod.password, "prod-pw");
         assert_eq!(prod.member.service_username.as_deref(), Some("iad_svc"));
         assert_eq!(prod.member.service_password.as_deref(), Some("prod-svc-pw"));
-        assert_eq!(prod.member.container.as_deref(), Some("prod-db"));
+        // The entry names a container, and no operator file approves it: it is not used.
+        assert_eq!(prod.member.container.as_deref(), None);
         assert_eq!(
             sorted(take_secret_reads()),
             sorted(vec![

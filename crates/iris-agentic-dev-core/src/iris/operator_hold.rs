@@ -370,6 +370,18 @@ fn opt_ins(h: &mut Hold, incoming: &Table, servers: &[String]) {
             h.hold(&key, format!("{key} = true"), &[p]);
         }
     }
+    // A container the operator names for a server opens the docker leg for it, so a new or changed
+    // one waits for a restart like `execAsOsUser`.
+    for s in servers {
+        let p = segs(&["policy", s, "container"]);
+        let Some(now) = str_at(incoming, &p) else {
+            continue;
+        };
+        if str_at(h.applied, &p).as_deref() != Some(now.as_str()) {
+            let key = dotted(&p);
+            h.hold(&key, format!("{key} = {}", Value::String(now)), &[p]);
+        }
+    }
     // `operate` is what turns the declared instances and their roles on. Leaving it, by another
     // value or by removing the key, makes a subject server a workbench.
     let operate = |t: &Table| str_at(t, &segs(&["mode"])).as_deref() == Some("operate");

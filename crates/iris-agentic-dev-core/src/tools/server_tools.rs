@@ -52,7 +52,8 @@ pub struct AddServerParams {
     /// there is no keychain.
     #[serde(default)]
     pub service_password: Option<String>,
-    /// The Docker container of this server: the only one a docker exec fallback may use for it.
+    /// The Docker container of this server. It is saved but not used until the operator names the
+    /// same container for this server in their own configuration (`[policy.<name>] container`).
     #[serde(default)]
     pub container: Option<String>,
 }

@@ -120,6 +120,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("audit_payloads", OperatorOnly, "keeps full payloads in the local audit log", "audit_payloads = true\n"),
     decl("telemetry_sink", OperatorOnly, "sends telemetry records to IRIS", "telemetry_sink = \"iris\"\n"),
     decl("policy.*.execAsOsUser", OperatorOnly, "agent code runs as the OS user on this server", "[policy.x]\nexecAsOsUser = true\n"),
+    decl("policy.*.container", OperatorOnly, "the container a servers.json entry of this name may run docker exec in", "[policy.x]\ncontainer = \"c\"\n"),
     // ── [policy.<server>] ────────────────────────────────────────────────────────────────────
     decl("policy.*.writeTools", Loosening, "opens this server's write gate", "[policy.x]\nwriteTools = true\n"),
     decl("policy.*.destructiveTools", Loosening, "opens this server's destructive gate", "[policy.x]\ndestructiveTools = true\n"),
@@ -498,6 +499,8 @@ pub struct OperatorSettings {
     pub exec_as_os_user: bool,
     /// Servers whose `[policy.<name>]` section sets `execAsOsUser = true`.
     pub exec_as_os_user_servers: Vec<String>,
+    /// `[policy.<name>] container = "<c>"`: the container a `servers.json` entry may use.
+    pub container_servers: std::collections::BTreeMap<String, String>,
     pub http_token: Option<String>,
     pub local_skills: bool,
     pub audit_payloads: bool,
@@ -1155,6 +1158,19 @@ pub fn operator_only_items(table: &toml::Table, file: &Path) -> Vec<SetAsideItem
                 .to_string(),
             lift: "the operator sets it; `iris-agentic-dev trust --show` says where".to_string(),
         });
+    let containers = policy_container_servers(table)
+        .into_iter()
+        .map(|(name, container)| SetAsideItem {
+            id: format!("workspace:policy.{name}.container"),
+            part: None,
+            kind: SetAsideKind::OperatorOnly,
+            setting: format!("[policy.{name}] container = {}", q(&container)),
+            server: Some(name),
+            file: Some(file.to_string_lossy().into_owned()),
+            reason: "only the operator can set this; iad does not read it from a project file"
+                .to_string(),
+            lift: "the operator sets it; `iris-agentic-dev trust --show` says where".to_string(),
+        });
     OPERATOR_ONLY_KEYS
         .iter()
         .filter_map(|key| {
@@ -1189,6 +1205,7 @@ pub fn operator_only_items(table: &toml::Table, file: &Path) -> Vec<SetAsideItem
             })
         })
         .chain(per_server)
+        .chain(containers)
         .collect()
 }
 
@@ -1207,12 +1224,30 @@ fn policy_flag_servers(table: &toml::Table, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The `[policy.<name>]` sections of `table` that name a `container`, by name.
+fn policy_container_servers(table: &toml::Table) -> std::collections::BTreeMap<String, String> {
+    table
+        .get("policy")
+        .and_then(|p| p.as_table())
+        .map(|policies| {
+            policies
+                .iter()
+                .filter_map(|(name, v)| {
+                    let c = v.get("container")?.as_str()?.trim();
+                    (!c.is_empty()).then(|| (name.clone(), c.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Operator-only settings from the operator file's raw table.
 pub fn operator_settings(table: &toml::Table) -> OperatorSettings {
     let b = |k: &str| table.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     OperatorSettings {
         exec_as_os_user: b("exec_as_os_user"),
         exec_as_os_user_servers: policy_flag_servers(table, "execAsOsUser"),
+        container_servers: policy_container_servers(table),
         http_token: lookup(table, "transport.http_token")
             .and_then(|v| v.as_str())
             .map(str::to_string)
@@ -1702,6 +1737,12 @@ impl ConfigSnapshot {
                 }
             }
         }
+        fleet.approved_containers = self
+            .operator
+            .container_servers
+            .clone()
+            .into_iter()
+            .collect();
         self.fleet = fleet;
 
         // Credentials the file's host does not get.

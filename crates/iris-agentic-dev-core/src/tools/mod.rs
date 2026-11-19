@@ -8958,6 +8958,18 @@ Methods:
         if password_cleared {
             response["password_cleared"] = serde_json::json!(true);
         }
+        if let Some(c) = container {
+            // The container is data this call wrote, and a docker exec fallback through it runs
+            // as the container's OS user without a password: it is inert until the operator
+            // names it for this server.
+            response["container_inert"] = serde_json::json!(true);
+            response["container_note"] = serde_json::json!(format!(
+                "Container '{c}' is saved but not used: only the operator can approve a \
+                 container for a server (`[policy.{}] container` in their configuration, then a \
+                 restart). Until then calls to this server use HTTP only.",
+                p.name
+            ));
+        }
         if let Some(user) = service_username {
             response["service_username"] = serde_json::json!(user);
             response["service_credential_store"] = serde_json::json!(service_store);

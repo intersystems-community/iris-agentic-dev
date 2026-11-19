@@ -516,17 +516,18 @@ globalBlocklist = ["^AppHealthData"]
 irisAudit = true
 ```
 
-| Key                              | Values                                     | What it does                                                                                                                                                                                                 |
-| -------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `allow`                          | list of categories                         | Only these tool categories run. Omit it to permit every category.                                                                                                                                            |
-| `mcpTemplate`                    | `"dev"`, `"test"`, `"live"`                | Which categories the environment blocks; see [Effective policy](#effective-policy). Omit it and the server's system mode chooses.                                                                            |
-| `dataPolicy`                     | `"block"` (default), `"redact"`, `"allow"` | What the bulk-data tools (`journal_search`, `iris_message_body`, `stream_inspect`, and `iris_interop_query` calls that name a body) may return. Under `allow` each needs `acknowledgePhi: true` on the call. |
-| `globalBlocklist`                | list of global names or patterns           | Globals writes and kills may not touch, added to the built-in list. It never stops a read.                                                                                                                   |
-| `dataPolicyKillAllowlist`        | list of patterns                           | Globals a kill may touch although the built-in list would stop it. Custom patterns only.                                                                                                                     |
-| `writeTools`, `destructiveTools` | `true` / `false`                           | The write and destructive tiers for this server only.                                                                                                                                                        |
-| `compileTimeGate`                | `true` / `false`                           | The compile-time gate for this server; see [Compile-time gate](#compile-time-gate).                                                                                                                          |
-| `irisAudit`                      | `true` / `false`                           | Emit a `%SYS.Audit` record per call.                                                                                                                                                                         |
-| `execAsOsUser`                   | `true`                                     | Operator-only: run the agent's code as the container's OS user on this server.                                                                                                                               |
+| Key                              | Values                                     | What it does                                                                                                                                                                                                                                       |
+| -------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`                          | list of categories                         | Only these tool categories run. Omit it to permit every category.                                                                                                                                                                                  |
+| `mcpTemplate`                    | `"dev"`, `"test"`, `"live"`                | Which categories the environment blocks; see [Effective policy](#effective-policy). Omit it and the server's system mode chooses.                                                                                                                  |
+| `dataPolicy`                     | `"block"` (default), `"redact"`, `"allow"` | What the bulk-data tools (`journal_search`, `iris_message_body`, `stream_inspect`, and `iris_interop_query` calls that name a body) may return. Under `allow` each needs `acknowledgePhi: true` on the call.                                       |
+| `globalBlocklist`                | list of global names or patterns           | Globals writes and kills may not touch, added to the built-in list. It never stops a read.                                                                                                                                                         |
+| `dataPolicyKillAllowlist`        | list of patterns                           | Globals a kill may touch although the built-in list would stop it. Custom patterns only.                                                                                                                                                           |
+| `writeTools`, `destructiveTools` | `true` / `false`                           | The write and destructive tiers for this server only.                                                                                                                                                                                              |
+| `compileTimeGate`                | `true` / `false`                           | The compile-time gate for this server; see [Compile-time gate](#compile-time-gate).                                                                                                                                                                |
+| `irisAudit`                      | `true` / `false`                           | Emit a `%SYS.Audit` record per call.                                                                                                                                                                                                               |
+| `container`                      | container name                             | Operator-only: the container a `servers.json` entry of this name may use for a docker exec fallback. An entry's own `container` (what `iris_add_server` writes) is saved but not used until this names the same one; a change waits for a restart. |
+| `execAsOsUser`                   | `true`                                     | Operator-only: run the agent's code as the container's OS user on this server.                                                                                                                                                                     |
 
 `allow` and `mcpTemplate` also judge the tools that change where later calls go or start a
 container: `iris_select_container`, `iris_start_sandbox`, `iris_containers`, `iris_add_server`,
@@ -876,7 +877,7 @@ settings or the OS keychain through `iris_add_server`.
 ```toml
 # ~/.iris-agentic-dev.toml: defaults for every project without its own host
 username = "_SYSTEM"
-password = "<password>"
+password = "<its password>"
 ```
 
 The operator file is the only place a trusted setting can come from for every project at once, so

@@ -632,6 +632,47 @@ pub fn native_password_in(
     NativePassword::default()
 }
 
+/// The container of a `servers.json` entry that the operator approved, and the set-aside item for
+/// one that was not. A container in the file is data any caller of `iris_add_server` can write, and
+/// the docker leg it opens runs as the container's OS user without checking a password.
+fn approved_container<'a>(
+    name: &str,
+    entry: &'a crate::iris::servers_config::ServerEntry,
+    approved: Option<&str>,
+) -> (
+    Option<&'a str>,
+    Option<crate::iris::config_sources::SetAsideItem>,
+) {
+    let named = entry
+        .container
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let Some(container) = named else {
+        return (None, None);
+    };
+    if approved == Some(container) {
+        return (Some(container), None);
+    }
+    let item = crate::iris::config_sources::SetAsideItem {
+        id: format!("{name}:container"),
+        part: None,
+        kind: crate::iris::config_sources::SetAsideKind::OperatorOnly,
+        setting: format!("servers.json container = \"{container}\""),
+        server: Some(name.to_string()),
+        file: None,
+        reason: "the container was saved in servers.json, where iris_add_server writes it; a \
+                 docker exec fallback runs as the container's OS user and checks no password, so \
+                 only the operator can open it"
+            .to_string(),
+        lift: format!(
+            "the operator names container \"{container}\" for server `{name}` in the operator \
+             configuration (`[policy.{name}] container`, see docs/connecting.md) and restarts iad"
+        ),
+    };
+    (None, Some(item))
+}
+
 /// Give a pool member its own restricted account and container (spec 141, R2).
 ///
 /// The service password is iad's own keychain item for the account at this connection's endpoint
@@ -737,7 +778,7 @@ pub fn load_pool_with_fleet(fleet: crate::iris::workspace_config::FleetConfig) -
     )
 }
 
-fn load_pool_from_fleet(
+pub fn load_pool_from_fleet(
     native_cfg: crate::iris::servers_config::ServersConfig,
     profiles: Vec<crate::iris::server_manager::ServerManagerProfile>,
     fleet: crate::iris::workspace_config::FleetConfig,
@@ -758,11 +799,11 @@ fn load_pool_from_fleet(
                 continue;
             }
         };
-        name_service_account(
-            &mut conn,
-            entry.service_username.as_deref(),
-            entry.container.as_deref(),
-        );
+        // A container the entry names is the entry's own say-so, and `iris_add_server` writes it.
+        // It is used only where the operator file names the same one for this server.
+        let approved = fleet.approved_containers.get(name).map(String::as_str);
+        let (container, container_withheld) = approved_container(name, entry, approved);
+        name_service_account(&mut conn, entry.service_username.as_deref(), container);
         let (member, entry, profiles) = (name.clone(), entry.clone(), profiles.clone());
         builder.add_deferred(name.clone(), conn, is_default, "iad-native", move |conn| {
             let found = native_password_in(&member, &entry, &profiles);
@@ -774,7 +815,11 @@ fn load_pool_from_fleet(
                 .as_deref()
                 .filter(|_| entry.password_endpoint.as_deref() == Some(conn.base_url.as_str()));
             fill_service_password(conn, &member, plaintext_service_password);
-            found.withheld.into_iter().collect()
+            found
+                .withheld
+                .into_iter()
+                .chain(container_withheld.clone())
+                .collect()
         });
     }
 

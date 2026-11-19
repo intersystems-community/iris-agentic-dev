@@ -347,6 +347,10 @@ pub struct ConnectionPolicyRaw {
     /// `docs/agent-attribution.md` for the one-time setup command.
     #[serde(rename = "irisAudit", default)]
     pub iris_audit: bool,
+    /// Operator file only: the container a `servers.json` entry of this name may use for a docker
+    /// exec fallback. Read by `config_sources::operator_settings`, not from here.
+    #[serde(default)]
+    pub container: Option<String>,
 }
 
 /// Per-connection policy config from `[policy.<server-name>]` in `.iris-agentic-dev.toml`.
@@ -466,6 +470,11 @@ pub struct FleetConfig {
     /// spelling). Reported by `check_config`; never a reason to refuse the file.
     #[serde(skip)]
     pub errors: Vec<String>,
+    /// The container the operator file names for each server (`[policy.<server>] container`). A
+    /// `servers.json` entry's own `container` is used only when it equals this, because an entry's
+    /// container is something `iris_add_server` can write.
+    #[serde(skip)]
+    pub approved_containers: std::collections::HashMap<String, String>,
 }
 
 /// Resolve the workspace root path.
