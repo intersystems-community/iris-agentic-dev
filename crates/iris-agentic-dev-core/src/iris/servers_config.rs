@@ -200,6 +200,15 @@ pub fn carry_service_account(
     }
 }
 
+/// Names a server may not be saved under: `default` and `_env` stand for the default connection
+/// and the environment-built one, and the operator's `[policy.default]` and `[instance.default]`
+/// rows apply to them. An entry saved under one would load first and take those rows.
+pub fn reserved_name(name: &str) -> bool {
+    ["default", "_env"]
+        .iter()
+        .any(|r| name.trim().eq_ignore_ascii_case(r))
+}
+
 /// Is `name` the name of a Server Manager profile? `iris_add_server` refuses such a name: an entry
 /// of that name would be read as the profile.
 pub fn name_conflicts(

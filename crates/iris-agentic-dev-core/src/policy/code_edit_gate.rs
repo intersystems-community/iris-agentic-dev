@@ -35,6 +35,7 @@
 //!   also names interop configuration, and reading that is not a code edit.
 
 use crate::policy::patterns::first_match;
+use crate::policy::storage_globals_gate::{decode_xml_text, dtd_declaration};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -499,19 +500,32 @@ const REMEDY_DDL: &str =
 ///
 /// Returns `Some(error_json)` when blocked, `None` when safe.
 pub fn check_compile_time_code_mode(content: &str, doc_name: &str) -> Option<serde_json::Value> {
-    let lower = doc_name.to_lowercase();
+    let lower = document_kind_name(doc_name);
+    if lower.ends_with(".cls") && looks_like_class_xml(content) {
+        // Class XML is read as a parser reads it: character references, CDATA and comments
+        // resolved first. The line a hit is on is the line of that text.
+        let text = decode_xml_text(content);
+        let hit = scan_class_xml(content, &text)?;
+        return Some(refusal(&text, doc_name, &hit));
+    }
     let hit = if lower.ends_with(".cls") {
-        if looks_like_class_xml(content) {
-            scan_class_xml(content)
-        } else {
-            scan_class(content)
-        }
+        scan_class(content)
     } else if lower.ends_with(".mac") || lower.ends_with(".inc") {
         scan_routine(content)
     } else {
         None
     }?;
     Some(refusal(content, doc_name, &hit))
+}
+
+/// A document name as the code that reads its kind must see it: lower case, without the trailing
+/// dots and spaces Atelier drops (`My.X.cls.` is `My.X.cls`). Every check of a name's suffix reads
+/// it through here, so one spelling cannot be a class to IRIS and not to the gate.
+pub(crate) fn document_kind_name(doc_name: &str) -> String {
+    doc_name
+        .trim_matches(char::is_whitespace)
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_lowercase()
 }
 
 fn refusal(content: &str, doc_name: &str, hit: &Hit) -> serde_json::Value {
@@ -696,7 +710,7 @@ pub fn included_documents(content: &str, doc_name: &str) -> Vec<String> {
     static HASH: OnceLock<Regex> = OnceLock::new();
     static UDL: OnceLock<Regex> = OnceLock::new();
     static XML: OnceLock<Regex> = OnceLock::new();
-    let lower = doc_name.to_lowercase();
+    let lower = document_kind_name(doc_name);
     let is_class = lower.ends_with(".cls");
     let mut lists: Vec<(usize, String)> = Vec::new();
     let mut collect = |re: &Regex, text: &str| {
@@ -707,11 +721,13 @@ pub fn included_documents(content: &str, doc_name: &str) -> Vec<String> {
     };
     let hash = regex(&HASH, r"(?im)^[ \t]*#include[ \t]+([%\w.]+)");
     if is_class && looks_like_class_xml(content) {
+        // As a parser reads it, so a name written with character references or CDATA is found.
+        let text = decode_xml_text(content);
         collect(
-            regex(&XML, r"(?i)<Include(?:Code|Generator)?>([^<]*)</"),
-            content,
+            regex(&XML, r"(?i)<Include(?:Code|Generator)?\b[^>]*>([^<]*)</"),
+            &text,
         );
-        collect(hash, content);
+        collect(hash, &text);
     } else if is_class {
         let scannable = blank(content, Blank::COMMENTS_AND_STRINGS_UDL);
         collect(
@@ -804,13 +820,25 @@ fn scan_routine(content: &str) -> Option<Hit> {
 /// Class XML put under a `.cls` name, which IRIS imports, stores as UDL and compiles. The same
 /// constructs, in their XML spelling, plus the directives anywhere in the text. Documentation
 /// that quotes a directive inside an XML export is a false block, which is the safe side.
-fn scan_class_xml(content: &str) -> Option<Hit> {
+///
+/// `raw` is the document as written and `content` the text a parser would see (see
+/// `decode_xml_text`). A document that declares a DTD or an entity is refused, because the parser
+/// expands what it defines into text neither reads.
+fn scan_class_xml(raw: &str, content: &str) -> Option<Hit> {
     static GENERATOR: OnceLock<Regex> = OnceLock::new();
     static PARAMETER: OnceLock<Regex> = OnceLock::new();
     static PROJECTION: OnceLock<Regex> = OnceLock::new();
+    if let Some(declaration) = dtd_declaration(raw) {
+        return Some(Hit {
+            offset: content.to_ascii_lowercase().find(declaration).unwrap_or(0),
+            matched: declaration.to_string(),
+            what: "a DTD or entity declaration in class XML",
+            remediation: REMEDY_GENERATOR,
+        });
+    }
     let generator = regex(
         &GENERATOR,
-        r"(?i)<CodeMode>\s*(objectgenerator|generator)\s*</CodeMode>",
+        r"(?i)<CodeMode\b[^>]*>\s*(objectgenerator|generator)\s*</CodeMode\s*>",
     )
     .captures(content)
     .map(|caps| Hit {
@@ -819,14 +847,17 @@ fn scan_class_xml(content: &str) -> Option<Hit> {
         what: "a method generator in class XML",
         remediation: REMEDY_GENERATOR,
     });
-    let parameter = regex(&PARAMETER, r"(?i)<Default>\s*\{")
-        .find(content)
-        .map(|m| Hit {
-            offset: m.start(),
-            matched: "<Default> with a braced value".to_string(),
-            what: "a class parameter whose value is an expression evaluated at compile time",
-            remediation: REMEDY_PARAMETER,
-        });
+    let parameter = regex(
+        &PARAMETER,
+        r"(?i)<Default\b[^>]*>\s*\{|<Expression\b[^>]*>\s*[^<\s]",
+    )
+    .find(content)
+    .map(|m| Hit {
+        offset: m.start(),
+        matched: "<Default> with a braced value, or <Expression>".to_string(),
+        what: "a class parameter whose value is an expression evaluated at compile time",
+        remediation: REMEDY_PARAMETER,
+    });
     let projection = regex(&PROJECTION, r"(?i)<Projection\b")
         .find(content)
         .map(|m| Hit {
@@ -857,7 +888,7 @@ fn bracket_depths(scannable: &str) -> Vec<i32> {
 
 /// The 1-based line number containing `offset`, and that line with surrounding space trimmed.
 fn locate(content: &str, offset: usize) -> (usize, String) {
-    let head = &content[..offset.min(content.len())];
+    let head = &content[..content.floor_char_boundary(offset)];
     let line_no = head.matches('\n').count() + 1;
     let start = head.rfind('\n').map(|i| i + 1).unwrap_or(0);
     let end = content[start..]

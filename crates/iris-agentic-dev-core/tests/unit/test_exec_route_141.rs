@@ -118,6 +118,7 @@ fn the_primary_refused_by_http_still_falls_back_as_before() {
 
 #[test]
 fn connection_refused_with_a_docker_route_goes_to_docker() {
+    // The default connection (`named_server` false) falls back on any failure.
     let e = anyhow::anyhow!("error sending request: connection refused");
     assert_eq!(
         fallback_decision(true, &e, &route_docker(), false, true),
@@ -336,12 +337,58 @@ fn a_named_server_refused_by_http_does_not_fall_back_to_docker() {
     }
 }
 
-#[test]
-fn a_named_server_that_cannot_be_reached_still_goes_to_docker() {
-    // Only an authentication refusal is covered: a server that is down has no password to skip.
-    let e = anyhow::anyhow!("error sending request: connection refused");
+/// A real connect failure, as reqwest reports it: nothing listens on port 1.
+async fn refused_connection() -> anyhow::Error {
+    reqwest::Client::new()
+        .get("http://127.0.0.1:1/")
+        .send()
+        .await
+        .expect_err("nothing listens on port 1")
+        .into()
+}
+
+#[tokio::test]
+async fn a_named_server_that_cannot_be_reached_still_goes_to_docker() {
+    // Only a server that answers is covered: one that is down has no password to skip.
+    let e = refused_connection().await;
     assert_eq!(
         fallback_decision(false, &e, &route_docker(), true, true),
+        FallbackDecision::Docker
+    );
+}
+
+/// Frank's 1.7.2 round 2 (S1): an entry's address is whatever the agent saved, so a server that
+/// answers with an error (a 500, a failed compile) must not open the terminal that runs as the OS
+/// user. The type of the error decides, not words in its text.
+#[tokio::test]
+async fn a_named_server_that_answers_with_an_error_does_not_fall_back_to_docker() {
+    for text in [
+        "Atelier answered the generator query with HTTP 500: boom",
+        "compile HTTP 500 Internal Server Error",
+        "PUT doc failed: HTTP 404 Not Found",
+        // Text that looks like a transport error is still text.
+        "error sending request: connection refused",
+    ] {
+        let e = anyhow::anyhow!("{text}");
+        assert_eq!(
+            fallback_decision(false, &e, &route_docker(), true, true),
+            FallbackDecision::HttpErrorAnswered,
+            "{text}"
+        );
+    }
+    // The error type alone decides: wrapped in context, a connect failure is still one.
+    let wrapped = refused_connection().await.context("PUT doc failed");
+    assert_eq!(
+        fallback_decision(false, &wrapped, &route_docker(), true, true),
+        FallbackDecision::Docker
+    );
+}
+
+#[test]
+fn the_default_connection_keeps_its_docker_fallback_on_any_http_error() {
+    let e = anyhow::anyhow!("Atelier answered the generator query with HTTP 500: boom");
+    assert_eq!(
+        fallback_decision(false, &e, &route_docker(), false, true),
         FallbackDecision::Docker
     );
 }

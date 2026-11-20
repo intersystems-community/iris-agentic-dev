@@ -351,6 +351,10 @@ pub struct ConnectionPolicyRaw {
     /// exec fallback. Read by `config_sources::operator_settings`, not from here.
     #[serde(default)]
     pub container: Option<String>,
+    /// Operator file only: the service account the docker exec fallback of this `container` runs
+    /// as. An entry is given the container only when it names this account too.
+    #[serde(rename = "serviceUsername", default)]
+    pub service_username: Option<String>,
 }
 
 /// Per-connection policy config from `[policy.<server-name>]` in `.iris-agentic-dev.toml`.
@@ -475,6 +479,12 @@ pub struct FleetConfig {
     /// container is something `iris_add_server` can write.
     #[serde(skip)]
     pub approved_containers: std::collections::HashMap<String, String>,
+    /// The service account the operator file names with that container
+    /// (`[policy.<server>] serviceUsername`). The container is opened only for an entry that names
+    /// this account: without one the docker leg runs as the container's OS user, and an entry the
+    /// agent re-saved without an account (or with another) would reach it.
+    #[serde(skip)]
+    pub approved_service_accounts: std::collections::HashMap<String, String>,
 }
 
 /// Resolve the workspace root path.

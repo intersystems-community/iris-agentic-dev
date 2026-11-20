@@ -534,6 +534,11 @@ pub enum FallbackDecision {
     /// and never checks the password, so a wrong one would still run code (a server entry an
     /// agent saved with the operator's container and any password).
     NamedServerHttpDenied,
+    /// A named server answered with an error that is not a refusal of its credentials (an HTTP 500
+    /// or 404, a failed compile). The docker leg is for a server that cannot be reached, not for
+    /// one that answered: an entry whose address an agent chose could make it answer so, and the
+    /// terminal runs as the container's OS user.
+    HttpErrorAnswered,
     /// Run it through the route's docker leg, guarded.
     Docker,
     /// There is no docker leg. `no_docker_route` says `IRIS_CONTAINER` is set and was not used
@@ -544,6 +549,14 @@ pub enum FallbackDecision {
 fn http_denied(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     lower.contains("http 401") || lower.contains("http 403") || lower.contains("<protect>")
+}
+
+/// Could the request not reach the server at all (a refused connection, DNS, a connect timeout)?
+/// Judged by the error's type, not its text: a body or a URL can say "connection refused" too.
+fn endpoint_unreachable(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|e| e.downcast_ref::<reqwest::Error>())
+        .any(|r| r.is_connect() || r.is_timeout())
 }
 
 pub fn fallback_decision(
@@ -563,7 +576,13 @@ pub fn fallback_decision(
         return FallbackDecision::NamedServerHttpDenied;
     }
     match route {
-        ExecRoute::HttpThenDocker { .. } | ExecRoute::DockerOnly { .. } => FallbackDecision::Docker,
+        ExecRoute::HttpThenDocker { .. } | ExecRoute::DockerOnly { .. } => {
+            if named_server && !endpoint_unreachable(err) {
+                FallbackDecision::HttpErrorAnswered
+            } else {
+                FallbackDecision::Docker
+            }
+        }
         ExecRoute::Http | ExecRoute::DockerOnlyNoContainer => FallbackDecision::HttpFailed {
             no_docker_route: named_server && env_container_set,
         },
@@ -898,6 +917,16 @@ impl ExecContext {
             FallbackDecision::NamedServerHttpDenied => {
                 Err(self.credentials_refused_error(&http_err))
             }
+            FallbackDecision::HttpErrorAnswered => Err(ExecError::new(
+                "HTTP_EXECUTION_FAILED",
+                format!(
+                    "iris_execute: `{}` answered with an error ({http_err}). The docker exec \
+                     fallback runs only when a server cannot be reached, so the code was not run \
+                     through the container.",
+                    self.server
+                ),
+            )
+            .with("http_error", json!(http_err))),
             FallbackDecision::Docker if opts.terminal => {
                 self.terminal_leg(code, ns, opts, Some(http_err)).await
             }

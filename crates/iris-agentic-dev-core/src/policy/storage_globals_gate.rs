@@ -76,23 +76,30 @@ pub fn check_storage_globals(
     }
     // A DTD can define an entity that the parser expands and this reader does not, so a document
     // that declares one is refused rather than read.
-    let lower = content.to_ascii_lowercase();
-    for declaration in ["<!doctype", "<!entity"] {
-        if lower.contains(declaration) {
-            return Some(refusal(
-                "DTD",
-                declaration,
-                "a DTD declaration",
-                server,
-                doc_name,
-                "declares a DTD or an entity, which the parser would expand into text this check \
-                 does not read",
-            ));
-        }
+    if let Some(declaration) = dtd_declaration(content) {
+        return Some(refusal(
+            "DTD",
+            declaration,
+            "a DTD declaration",
+            server,
+            doc_name,
+            "declares a DTD or an entity, which the parser would expand into text this check \
+             does not read",
+        ));
     }
     named_globals(content)
         .into_iter()
         .find_map(|(source, raw)| judge(&source, &raw, blocklist, server, doc_name))
+}
+
+/// The DTD or entity declaration `content` opens with, if it has one: `<!doctype` or `<!entity`
+/// in any case. Both gates refuse such a document, because the parser expands what it defines
+/// into text neither reads.
+pub(crate) fn dtd_declaration(content: &str) -> Option<&'static str> {
+    let lower = content.to_ascii_lowercase();
+    ["<!doctype", "<!entity"]
+        .into_iter()
+        .find(|declaration| lower.contains(declaration))
 }
 
 /// Whether `content` is read as a class: its name ends `.cls` (after the trailing space or dots
@@ -100,7 +107,7 @@ pub fn check_storage_globals(
 /// whatever compiles it, so the name alone is no way round the gate.
 fn is_class_document(content: &str, doc_name: &str) -> bool {
     static CLASS: OnceLock<Regex> = OnceLock::new();
-    let name = doc_name.trim().trim_end_matches('.').to_ascii_lowercase();
+    let name = crate::policy::code_edit_gate::document_kind_name(doc_name);
     if name.ends_with(".cls") {
         return true;
     }
@@ -252,6 +259,8 @@ fn unreadable_forms(decoded: &str) -> Vec<&'static str> {
         ("^[", "^["),
         ("^@", "^@"),
         ("^(", "^("),
+        // A name read at run time, bare: `$G(@g)`.
+        ("@", "@"),
     ] {
         if decoded.contains(needle) {
             out.push(shown);
@@ -495,7 +504,7 @@ fn xml_element_end(body: &str, closer: &str) -> usize {
 
 /// The text of an XML fragment as a parser would see it: CDATA unwrapped, comments dropped,
 /// character and the five predefined entity references decoded. Tags are kept.
-fn decode_xml_text(text: &str) -> String {
+pub(crate) fn decode_xml_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
@@ -542,35 +551,58 @@ fn until_close<'a>(inner: &'a str, close: &str) -> (&'a str, usize) {
 }
 
 /// The character an entity reference at the start of `s` stands for, and its length.
+///
+/// A numeric reference is read to its own end, however many zeros pad it: a parser reads
+/// `&#000...094;` as 94, and a cap on the length left such a reference encoded.
 fn entity(s: &str) -> Option<(char, usize)> {
+    if let Some(num) = s.strip_prefix("&#") {
+        let (digits, radix, prefix) = match num.strip_prefix(['x', 'X']) {
+            Some(hex) => (hex, 16, "&#x".len()),
+            None => (num, 10, "&#".len()),
+        };
+        let len = digits
+            .bytes()
+            .take_while(|b| (*b as char).is_digit(radix))
+            .count();
+        if digits.as_bytes().get(len) != Some(&b';') {
+            return None;
+        }
+        let code = u32::from_str_radix(&digits[..len], radix).ok()?;
+        return Some((char::from_u32(code)?, prefix + len + 1));
+    }
     let end = s.bytes().take(12).position(|b| b == b';')?;
-    let name = &s[1..end];
-    let ch = match name {
+    let ch = match &s[1..end] {
         "lt" => '<',
         "gt" => '>',
         "amp" => '&',
         "quot" => '"',
         "apos" => '\'',
-        _ => {
-            let num = name.strip_prefix('#')?;
-            let code = match num.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                None => num.parse().ok()?,
-            };
-            char::from_u32(code)?
-        }
+        _ => return None,
     };
     Some((ch, end + 1))
 }
 
 /// `(tag, value)` for each [`GLOBAL_TAGS`] element in decoded storage text.
+///
+/// The value runs to the element's own end tag, whatever it holds: a `<` that came from `&lt;` or
+/// CDATA used to end the read, so such a value was never judged. An element that opens and never
+/// closes takes the rest of the text, which no global name matches, so it is refused.
 fn global_tag_values(decoded: &str) -> Vec<(String, String)> {
-    static TAG: OnceLock<Regex> = OnceLock::new();
-    let tag = regex(&TAG, r"(?is)<\s*([A-Za-z]+)\b[^>]*>([^<]*)<\s*/");
-    tag.captures_iter(decoded)
-        .filter(|c| GLOBAL_TAGS.iter().any(|t| t.eq_ignore_ascii_case(&c[1])))
-        .map(|c| (c[1].to_string(), c[2].to_string()))
-        .collect()
+    static OPEN: OnceLock<Regex> = OnceLock::new();
+    let open = regex(&OPEN, r"(?i)<\s*([A-Za-z]+)\b([^>]*)>");
+    let mut out = Vec::new();
+    for caps in open.captures_iter(decoded) {
+        let tag = &caps[1];
+        if !GLOBAL_TAGS.iter().any(|t| t.eq_ignore_ascii_case(tag)) || caps[2].ends_with('/') {
+            continue;
+        }
+        let start = caps.get(0).map_or(0, |m| m.end());
+        let rest = &decoded[start..];
+        let close = format!("</{}", tag.to_ascii_lowercase());
+        let end = rest.to_ascii_lowercase().find(&close).unwrap_or(rest.len());
+        out.push((tag.to_string(), rest[..end].to_string()));
+    }
+    out
 }
 
 /// What `judge` is handed for a parameter typed `COSEXPRESSION`: IRIS evaluates its value as an

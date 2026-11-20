@@ -8822,6 +8822,16 @@ Methods:
             .map(str::trim)
             .filter(|c| !c.is_empty());
 
+        if servers_config::reserved_name(&p.name) {
+            return err_result(serde_json::json!({
+                "error_code": "NAME_CONFLICT",
+                "message": format!(
+                    "'{}' is a name iad keeps for the default connection. Pick another name.",
+                    p.name
+                )
+            }));
+        }
+
         // A name the Server Manager already uses would be read as that profile (and be handed its
         // password): refuse it, a fixed rule (spec 141, FR-023).
         if servers_config::name_conflicts(&p.name, &server_manager::user_profiles()) {
@@ -8965,8 +8975,10 @@ Methods:
             response["container_inert"] = serde_json::json!(true);
             response["container_note"] = serde_json::json!(format!(
                 "Container '{c}' is saved but not used: only the operator can approve a \
-                 container for a server (`[policy.{}] container` in their configuration, then a \
-                 restart). Until then calls to this server use HTTP only.",
+                 container for a server, and the service account its docker exec runs as \
+                 (`[policy.{}] container` and `serviceUsername` in their configuration, then a \
+                 restart). The entry has to name the same account. Until then calls to this \
+                 server use HTTP only.",
                 p.name
             ));
         }

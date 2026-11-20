@@ -186,8 +186,9 @@ async fn an_entry_with_a_wrong_password_and_a_container_does_not_run_in_the_cont
 }
 
 /// Save an entry for a port nothing answers on, with the operator's container, and run code
-/// through it. `approve` adds `[policy.<name>] container` to the operator file.
-async fn run_through_unreachable_entry(approve: bool) -> serde_json::Value {
+/// through it. `approve` adds `[policy.<name>] container` and `serviceUsername` to the operator
+/// file; `entry_account` says whether the saved entry names that service account too.
+async fn run_through_unreachable_entry(approve: bool, entry_account: bool) -> serde_json::Value {
     let host = std::env::var("IRIS_HOST").expect("IRIS_HOST must name the live IRIS");
     let port: u16 = std::env::var("IRIS_WEB_PORT")
         .ok()
@@ -212,8 +213,9 @@ async fn run_through_unreachable_entry(approve: bool) -> serde_json::Value {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&proj).unwrap();
     let open = "mcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\ndataPolicy = \"allow\"\n";
+    let account = std::env::var("IAD_CSP172_SERVICE_USER").unwrap_or_else(|_| user.clone());
     let approval = if approve {
-        format!("container = \"{container}\"\n")
+        format!("container = \"{container}\"\nserviceUsername = \"{account}\"\n")
     } else {
         String::new()
     };
@@ -249,14 +251,13 @@ async fn run_through_unreachable_entry(approve: bool) -> serde_json::Value {
     );
     assert_eq!(own["success"], true, "premise: the operator's query: {own}");
 
-    let added = json(
-        t.call_gated(
-            "iris_add_server",
-            serde_json::json!({"name": NAME, "host": host, "port": 9, "namespace": "USER",
-                "username": user, "password": "not-the-password-172", "container": container}),
-        )
-        .await,
-    );
+    let mut entry = serde_json::json!({"name": NAME, "host": host, "port": 9,
+        "namespace": "USER", "username": user, "password": "not-the-password-172",
+        "container": container});
+    if entry_account {
+        entry["service_username"] = serde_json::json!(account);
+    }
+    let added = json(t.call_gated("iris_add_server", entry).await);
     let reloaded = json(
         t.call_gated("iris_reload_pool", serde_json::json!({}))
             .await,
@@ -289,19 +290,34 @@ async fn run_through_unreachable_entry(approve: bool) -> serde_json::Value {
 #[tokio::test]
 #[ignore]
 async fn an_entry_that_cannot_be_reached_and_names_the_operators_container_does_not_run_there() {
-    let ran = run_through_unreachable_entry(false).await;
+    let ran = run_through_unreachable_entry(false, true).await;
     assert!(
         !ran.to_string().contains("ran-as:"),
         "code ran for an entry whose password IRIS refused: {ran}"
     );
+    assert_eq!(ran["error_code"], "HTTP_EXECUTION_FAILED", "{ran}");
 }
 
-/// The control: when the operator names that container for that server, the route is theirs.
+/// The control: when the operator names that container and service account for that server, and
+/// the entry names the same account, the route is theirs.
 #[tokio::test]
 #[ignore]
 async fn the_container_the_operator_named_for_the_entry_is_used() {
-    let ran = run_through_unreachable_entry(true).await;
+    let ran = run_through_unreachable_entry(true, true).await;
     assert_eq!(ran["success"], true, "{ran}");
     assert_eq!(ran["method"], "docker", "{ran}");
     assert!(ran.to_string().contains("ran-as:"), "{ran}");
+}
+
+/// Frank's S1: the operator approved the container and the account; the agent re-saved the entry
+/// without the account. The approval no longer covers it, so the terminal is not reached.
+#[tokio::test]
+#[ignore]
+async fn an_approved_entry_saved_again_without_its_service_account_does_not_run_there() {
+    let ran = run_through_unreachable_entry(true, false).await;
+    assert!(
+        !ran.to_string().contains("ran-as:"),
+        "an entry with no service account reached the container's terminal: {ran}"
+    );
+    assert_eq!(ran["error_code"], "HTTP_EXECUTION_FAILED", "{ran}");
 }

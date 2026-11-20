@@ -635,10 +635,16 @@ pub fn native_password_in(
 /// The container of a `servers.json` entry that the operator approved, and the set-aside item for
 /// one that was not. A container in the file is data any caller of `iris_add_server` can write, and
 /// the docker leg it opens runs as the container's OS user without checking a password.
+///
+/// The approval is the container *and* the service account that container's docker leg runs as
+/// (`[policy.<server>] container` and `serviceUsername`), and the entry has to name both. A
+/// container alone left the account to the entry: `iris_add_server` re-saves an existing name with
+/// no account (the guard then has nobody to log in, and the terminal runs as the OS user) or with
+/// another one, so an approval keyed by the server's name covered whatever the agent wrote next.
 fn approved_container<'a>(
     name: &str,
     entry: &'a crate::iris::servers_config::ServerEntry,
-    approved: Option<&str>,
+    approved: Option<(&str, Option<&str>)>,
 ) -> (
     Option<&'a str>,
     Option<crate::iris::config_sources::SetAsideItem>,
@@ -651,7 +657,16 @@ fn approved_container<'a>(
     let Some(container) = named else {
         return (None, None);
     };
-    if approved == Some(container) {
+    let account = entry
+        .service_username
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty());
+    let covered = matches!(
+        approved,
+        Some((c, Some(u))) if c == container && account == Some(u)
+    );
+    if covered {
         return (Some(container), None);
     }
     let item = crate::iris::config_sources::SetAsideItem {
@@ -663,11 +678,13 @@ fn approved_container<'a>(
         file: None,
         reason: "the container was saved in servers.json, where iris_add_server writes it; a \
                  docker exec fallback runs as the container's OS user and checks no password, so \
-                 only the operator can open it"
+                 only the operator can open it, for the service account the operator names"
             .to_string(),
         lift: format!(
-            "the operator names container \"{container}\" for server `{name}` in the operator \
-             configuration (`[policy.{name}] container`, see docs/connecting.md) and restarts iad"
+            "the operator names container \"{container}\" and the service account it runs as for \
+             server `{name}` in the operator configuration (`[policy.{name}] container` and \
+             `serviceUsername`, see docs/connecting.md), the entry names the same account, and \
+             iad restarts"
         ),
     };
     (None, Some(item))
@@ -801,7 +818,15 @@ pub fn load_pool_from_fleet(
         };
         // A container the entry names is the entry's own say-so, and `iris_add_server` writes it.
         // It is used only where the operator file names the same one for this server.
-        let approved = fleet.approved_containers.get(name).map(String::as_str);
+        let approved = fleet.approved_containers.get(name).map(|c| {
+            (
+                c.as_str(),
+                fleet
+                    .approved_service_accounts
+                    .get(name)
+                    .map(String::as_str),
+            )
+        });
         let (container, container_withheld) = approved_container(name, entry, approved);
         name_service_account(&mut conn, entry.service_username.as_deref(), container);
         let (member, entry, profiles) = (name.clone(), entry.clone(), profiles.clone());
