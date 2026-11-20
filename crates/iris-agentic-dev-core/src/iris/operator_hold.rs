@@ -311,7 +311,7 @@ fn policy_parts(h: &mut Hold, incoming: &Table, server: &str) {
 }
 
 /// `tls_verify = false`, `ssh_host` and `service_username` of the default server (`prefix` empty)
-/// or of `[instance.<name>]`.
+/// or of `[instance.<name>]`, and the `container` of an instance.
 fn connection_parts(h: &mut Hold, incoming: &Table, prefix: &[&str]) {
     let at = |k: &str| {
         let mut p = segs(prefix);
@@ -328,7 +328,13 @@ fn connection_parts(h: &mut Hold, incoming: &Table, prefix: &[&str]) {
             &[tls],
         );
     }
-    for k in ["ssh_host", "service_username"] {
+    // An instance's `container` loosens like the others; the default server's is a connection
+    // detail bound by the trust entry's address.
+    let container = (!prefix.is_empty()).then_some("container");
+    for k in ["ssh_host", "service_username"]
+        .into_iter()
+        .chain(container)
+    {
         let p = at(k);
         let now = str_at(incoming, &p);
         if now.is_some() && now != str_at(h.applied, &p) {

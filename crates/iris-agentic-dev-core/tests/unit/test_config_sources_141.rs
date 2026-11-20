@@ -254,8 +254,68 @@ fn an_untrusted_instance_block_loses_tls_off_and_its_service_account_together() 
     assert_eq!(
         p.container.as_deref(),
         Some("db1"),
-        "a container is a connection detail, not a loosening"
+        "the container still names the instance, so a role declared on it keeps matching"
     );
+    assert!(
+        snap.fleet.untrusted_containers.contains("p"),
+        "an untrusted container must not open the docker leg"
+    );
+    let item = snap
+        .set_aside
+        .iter()
+        .find(|i| i.id == "workspace:instance.p.container")
+        .unwrap_or_else(|| panic!("the container is not listed: {:?}", snap.set_aside));
+    assert_eq!(
+        item.kind,
+        iris_agentic_dev_core::iris::config_sources::SetAsideKind::UntrustedSetting
+    );
+    assert!(
+        item.lift.contains("iris-agentic-dev trust"),
+        "{}",
+        item.lift
+    );
+}
+
+/// The same block in a file the operator trusted keeps its container (the trust entry covers it).
+#[test]
+fn a_trusted_instance_block_keeps_its_container() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let proj = tmp.path().join("proj");
+    std::fs::create_dir_all(&home).unwrap();
+    let ws = write(
+        &proj,
+        CONFIG_FILE_NAME,
+        "[instance.p]\nhost = \"p.example\"\ncontainer = \"db1\"\n",
+    );
+    let inputs = inputs(&home, &proj);
+    let snap = ConfigSnapshot::load(&inputs);
+    let entry = snap
+        .set_aside
+        .iter()
+        .find(|i| i.id == "workspace:instance.p.container")
+        .map(|i| i.setting.clone())
+        .expect("untrusted, the container is listed");
+
+    let lines = [
+        "instance.p.address = \"http://p.example:52773\"".to_string(),
+        entry,
+    ];
+    write(
+        &home,
+        CONFIG_FILE_NAME,
+        &format!(
+            "[[trust]]\npath = {:?}\nformat = 1\nsettings = {:?}\n",
+            canon(&ws).to_string_lossy(),
+            lines
+        ),
+    );
+    let snap = ConfigSnapshot::load(&inputs);
+    assert!(snap.trust().is_trusted(), "{:?}", snap.trust());
+    let p = snap.fleet.instance.get("p").expect("the instance stays");
+    assert_eq!(p.container.as_deref(), Some("db1"));
+    assert!(snap.fleet.untrusted_containers.is_empty());
+    assert!(snap.set_aside.is_empty(), "{:?}", snap.set_aside);
 }
 
 /// Certificate validation, an SSH host and a service account are read only after the trust filter

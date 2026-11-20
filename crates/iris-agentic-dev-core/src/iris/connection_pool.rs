@@ -883,7 +883,9 @@ pub fn load_pool_from_fleet(
                     name_service_account(
                         &mut conn,
                         inst.service_username.as_deref(),
-                        inst.container.as_deref(),
+                        inst.container
+                            .as_deref()
+                            .filter(|_| !fleet.untrusted_containers.contains(name)),
                     );
                     let (member, plaintext) = (name.clone(), inst.service_password.clone());
                     builder.add_deferred(name.clone(), conn, false, "fleet", move |conn| {

@@ -313,3 +313,47 @@ fn the_names_of_the_default_connection_cannot_be_saved() {
         assert!(!reserved_name(name), "{name}");
     }
 }
+
+fn operate_fleet_with_container(withheld: bool) -> FleetConfig {
+    use iris_agentic_dev_core::iris::workspace_config::InstanceConfig;
+    let mut fleet = FleetConfig {
+        mode: Some("operate".to_string()),
+        ..Default::default()
+    };
+    fleet.instance.insert(
+        "ws".to_string(),
+        InstanceConfig {
+            container: Some("iris-dev-iris".to_string()),
+            host: Some("127.0.0.1".to_string()),
+            web_port: Some(9),
+            ..Default::default()
+        },
+    );
+    if withheld {
+        fleet.untrusted_containers.insert("ws".to_string());
+    }
+    fleet
+}
+
+#[test]
+fn an_instance_container_from_an_untrusted_project_file_does_not_open_the_docker_leg() {
+    // `[instance.*] container` in a project file the operator has not trusted (Frank's S2): the
+    // container keeps naming the instance, but the member must not carry it as its docker leg.
+    let held = load_pool_from_fleet(
+        ServersConfig::default(),
+        vec![],
+        operate_fleet_with_container(true),
+    );
+    assert_eq!(member_container(&held, "ws"), None);
+
+    let trusted = load_pool_from_fleet(
+        ServersConfig::default(),
+        vec![],
+        operate_fleet_with_container(false),
+    );
+    assert_eq!(
+        member_container(&trusted, "ws").as_deref(),
+        Some("iris-dev-iris"),
+        "the control: a trusted block keeps its container"
+    );
+}

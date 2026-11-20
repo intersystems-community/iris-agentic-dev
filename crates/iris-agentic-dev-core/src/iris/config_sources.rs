@@ -137,7 +137,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("instance.*.service_username", Loosening, "names the account agent code runs as", "[instance.x]\nservice_username = \"svc\"\n"),
     decl("instance.*.ssh_host", Loosening, "sends docker commands, and credentials, to a host the file names", "[instance.x]\nssh_host = \"h\"\n"),
     decl("instance.*.tls_verify", Loosening, "false stops checking this server's certificate", "[instance.x]\ntls_verify = false\n"),
-    decl("instance.*.container", Neutral, "names a container", "[instance.x]\ncontainer = \"c\"\n"),
+    decl("instance.*.container", Loosening, "opens the docker leg, which runs as the container's OS user and checks no password", "[instance.x]\ncontainer = \"c\"\n"),
     decl("instance.*.namespace", Neutral, "default namespace", "[instance.x]\nnamespace = \"USER\"\n"),
     decl("instance.*.host", Neutral, "where the server is", "[instance.x]\nhost = \"h\"\n"),
     decl("instance.*.web_port", Neutral, "where the server is", "[instance.x]\nweb_port = 1\n"),
@@ -1008,15 +1008,10 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
                     push(key("role"), q("workbench"));
                 }
             }
-            if let Some(v) = i
-                .get("service_username")
-                .and_then(str_of)
-                .filter(|v| !v.is_empty())
-            {
-                push(key("service_username"), q(&v));
-            }
-            if let Some(v) = i.get("ssh_host").and_then(str_of).filter(|v| !v.is_empty()) {
-                push(key("ssh_host"), q(&v));
+            for f in ["service_username", "ssh_host", "container"] {
+                if let Some(v) = i.get(f).and_then(str_of).filter(|v| !v.is_empty()) {
+                    push(key(f), q(&v));
+                }
             }
             if flag(i, "tls_verify") == Some(false) {
                 push(key("tls_verify"), "false".to_string());
@@ -1550,14 +1545,18 @@ impl ConfigSnapshot {
                     let mut inst = inst.clone();
                     // Loosening settings count from a trusted file only (they are listed in
                     // `set_aside` otherwise): turning certificate checks off, and choosing the
-                    // account the agent's code runs as. The service-account drop is reported by
-                    // `connection_loosening_items`, which lists `service_username`.
+                    // account the agent's code runs as. The drops are reported by
+                    // `connection_loosening_items`, which also lists the `container`: it keeps
+                    // naming the instance, but its docker leg stays shut (`untrusted_containers`).
                     if !trust.is_trusted() {
                         if inst.tls_verify == Some(false) {
                             inst.tls_verify = None;
                         }
                         inst.service_username = None;
                         inst.service_password = None;
+                        if inst.container.as_deref().is_some_and(|c| !c.is_empty()) {
+                            fleet.untrusted_containers.insert(name.clone());
+                        }
                     }
                     fleet.instance.insert(name.clone(), inst);
                 }
@@ -2140,7 +2139,8 @@ fn connection_loosening_items(
     out
 }
 
-/// `tls_verify = false`, `ssh_host` and `service_username`, top level and per instance.
+/// `tls_verify = false`, `ssh_host` and `service_username`, top level and per instance, and an
+/// instance's `container`.
 fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> {
     let mut v = Vec::new();
     if table.get("tls_verify").and_then(|x| x.as_bool()) == Some(false) {
@@ -2161,7 +2161,7 @@ fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> 
                 let k = format!("instance.{name}.tls_verify");
                 v.push((k.clone(), format!("{k} = false")));
             }
-            for f in ["ssh_host", "service_username"] {
+            for f in ["ssh_host", "service_username", "container"] {
                 if let Some(s) = i.get(f).and_then(str_of).filter(|s| !s.is_empty()) {
                     let k = format!("instance.{name}.{f}");
                     v.push((k.clone(), format!("{k} = {}", q(&s))));

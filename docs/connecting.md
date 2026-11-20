@@ -68,6 +68,9 @@ go:
 - `tls_verify = false`, on the connection or on an `[instance.<name>]` block;
 - `ssh_host`, which names the machine your code runs on;
 - `service_username`, which names the account your code runs as;
+- `[instance.<name>] container`, which opens the docker exec fallback, and that runs as the
+  container's OS user. Without trust the container still names the instance (a role declared on it
+  keeps matching), but the fallback does not use it;
 - `[instance.<name>] role = "workbench"`, which lifts a subject server's confirmation rule;
 - a `mode` other than `"operate"`, which turns the declared instances and their roles off. A project
   file that sets `mode = "operate"` is tightening and needs no trust.

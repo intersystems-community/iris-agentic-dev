@@ -485,6 +485,11 @@ pub struct FleetConfig {
     /// agent re-saved without an account (or with another) would reach it.
     #[serde(skip)]
     pub approved_service_accounts: std::collections::HashMap<String, String>,
+    /// `[instance.*]` blocks of a project file the operator has not trusted. Their `container`
+    /// still names which container the instance is (role and listing match on it), but the docker
+    /// leg does not open it: that leg runs as the container's OS user.
+    #[serde(skip)]
+    pub untrusted_containers: std::collections::HashSet<String>,
 }
 
 /// Resolve the workspace root path.
