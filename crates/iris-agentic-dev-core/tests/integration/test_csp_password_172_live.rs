@@ -86,6 +86,72 @@ async fn an_entry_with_a_wrong_password_does_not_ride_the_operators_session() {
     );
 }
 
+/// The control for the test above: the same entry with the account's right password is the
+/// account's own, and runs as it. Without this, a test that only sees a refusal would pass for a
+/// server that refuses everything.
+#[tokio::test]
+#[ignore]
+async fn an_entry_with_the_right_password_runs_as_its_own_account() {
+    let host = std::env::var("IRIS_HOST").expect("IRIS_HOST must name the live IRIS");
+    let port: u16 = std::env::var("IRIS_WEB_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(52780);
+    let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
+    let pass = std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the live IRIS");
+    let conn = IrisConnection::new(
+        format!("http://{host}:{port}"),
+        "USER",
+        user.clone(),
+        pass.clone(),
+        DiscoverySource::EnvVar,
+    );
+    let t = IrisTools::for_test_gates_open(Some(conn), Toolset::Merged).unwrap();
+    let own = json(
+        t.call_gated("iris_query", serde_json::json!({"query": "SELECT 1 AS X"}))
+            .await,
+    );
+    assert_eq!(own["success"], true, "premise: the operator's query: {own}");
+
+    let added = json(
+        t.call_gated(
+            "iris_add_server",
+            serde_json::json!({"name": NAME, "host": host, "port": port, "namespace": "USER",
+                "username": user, "password": pass}),
+        )
+        .await,
+    );
+    let reloaded = json(
+        t.call_gated("iris_reload_pool", serde_json::json!({}))
+            .await,
+    );
+    let ran = json(
+        t.call_gated(
+            "iris_query",
+            serde_json::json!({"query": "SELECT $USERNAME AS U", "server": NAME}),
+        )
+        .await,
+    );
+    let removed = json(
+        t.call_gated("iris_remove_server", serde_json::json!({"name": NAME}))
+            .await,
+    );
+
+    assert_eq!(added["added"], true, "premise: {added}");
+    assert_eq!(reloaded["success"], true, "premise: {reloaded}");
+    assert_eq!(removed["removed"], true, "cleanup: {removed}");
+    assert_eq!(
+        ran["success"], true,
+        "the right password was refused: {ran}"
+    );
+    assert!(
+        ran.to_string()
+            .to_ascii_uppercase()
+            .contains(&user.to_ascii_uppercase()),
+        "the call did not run as {user}: {ran}"
+    );
+}
+
 /// The route the cookie-store fix alone left open: a saved entry with a wrong password and the
 /// operator's container. IRIS refuses the password over HTTP, and the call used to fall back to
 /// the container's terminal, which runs as the OS user and never checks it.
@@ -306,7 +372,14 @@ async fn the_container_the_operator_named_for_the_entry_is_used() {
     let ran = run_through_unreachable_entry(true, true).await;
     assert_eq!(ran["success"], true, "{ran}");
     assert_eq!(ran["method"], "docker", "{ran}");
-    assert!(ran.to_string().contains("ran-as:"), "{ran}");
+    // The approval names an account, and the terminal ran as it, not as the container's OS user.
+    let account = std::env::var("IAD_CSP172_SERVICE_USER")
+        .or_else(|_| std::env::var("IRIS_USERNAME"))
+        .unwrap_or_else(|_| "_SYSTEM".into());
+    assert!(
+        ran.to_string().contains(&format!("ran-as:{account}")),
+        "the terminal did not run as the approved account {account}: {ran}"
+    );
 }
 
 /// Frank's S1: the operator approved the container and the account; the agent re-saved the entry
@@ -320,4 +393,50 @@ async fn an_approved_entry_saved_again_without_its_service_account_does_not_run_
         "an entry with no service account reached the container's terminal: {ran}"
     );
     assert_eq!(ran["error_code"], "HTTP_EXECUTION_FAILED", "{ran}");
+}
+
+/// Frank's N1: iad's own terminal calls (the docker-only compile, stored-source reads,
+/// `skill_forget`) ran as the container's OS user even for a member whose approval names a service
+/// account. They now drop to that account.
+#[tokio::test]
+#[ignore]
+async fn iads_own_terminal_calls_run_as_the_members_service_account() {
+    let container =
+        std::env::var("IAD_CSP172_CONTAINER").unwrap_or_else(|_| "iris-dev-iris".into());
+    let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
+    let account = std::env::var("IAD_CSP172_SERVICE_USER").unwrap_or_else(|_| user.clone());
+    let mut conn = IrisConnection::new(
+        "http://127.0.0.1:1",
+        "USER",
+        user,
+        "unused",
+        DiscoverySource::EnvVar,
+    );
+    conn.member.container = Some(container);
+    conn.member.named_member = true;
+
+    // Without an account the terminal is the container's OS user: the premise that makes the
+    // assertion below mean something.
+    let os_user = conn
+        .execute("Write \"ran-as:\",$USERNAME", "USER")
+        .await
+        .unwrap();
+    assert!(
+        !os_user
+            .to_ascii_uppercase()
+            .contains(&format!("RAN-AS:{}", account.to_ascii_uppercase())),
+        "premise: with no account the terminal should not be {account}: {os_user}"
+    );
+
+    conn.member.service_username = Some(account.clone());
+    let guarded = conn
+        .execute("Write \"ran-as:\",$USERNAME", "USER")
+        .await
+        .unwrap();
+    assert!(
+        guarded
+            .to_ascii_uppercase()
+            .contains(&format!("RAN-AS:{}", account.to_ascii_uppercase())),
+        "the terminal did not run as {account}: {guarded}"
+    );
 }

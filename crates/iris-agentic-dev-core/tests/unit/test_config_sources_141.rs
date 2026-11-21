@@ -404,3 +404,27 @@ fn the_operator_file_keeps_its_tls_and_ssh_settings() {
     assert_eq!(cfg.tls_verify, Some(false));
     assert_eq!(cfg.ssh_host.as_deref(), Some("jump.example"));
 }
+
+/// Only the operator file's `[instance.*]` names are the operator's: a project file's are not, so
+/// a `servers.json` entry gives up its name to the first and not to the second (Frank's S3).
+#[test]
+fn only_operator_file_instances_are_listed_as_the_operators() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let proj = tmp.path().join("proj");
+    std::fs::create_dir_all(&home).unwrap();
+    write(
+        &home,
+        CONFIG_FILE_NAME,
+        "mode = \"operate\"\n[instance.ops]\nhost = \"ops.example\"\n",
+    );
+    write(
+        &proj,
+        CONFIG_FILE_NAME,
+        "[instance.mine]\nhost = \"mine.example\"\n",
+    );
+    let snap = ConfigSnapshot::load(&inputs(&home, &proj));
+    assert!(snap.fleet.operator_instances.contains("ops"));
+    assert!(!snap.fleet.operator_instances.contains("mine"));
+    assert!(snap.fleet.instance.contains_key("mine"));
+}

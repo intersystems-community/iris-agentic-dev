@@ -357,3 +357,109 @@ fn an_instance_container_from_an_untrusted_project_file_does_not_open_the_docker
         "the control: a trusted block keeps its container"
     );
 }
+
+fn member_names(
+    pool: &iris_agentic_dev_core::iris::connection_pool::ConnectionPool,
+) -> Vec<String> {
+    pool.names().into_iter().map(str::to_string).collect()
+}
+
+#[test]
+fn a_servers_json_entry_under_a_reserved_name_is_not_loaded() {
+    // `iris_add_server` refuses these names, but the file can be written another way: the
+    // loader refuses them too (Frank's S3, round 3).
+    for name in ["default", "_env"] {
+        let pool = load_pool_from_fleet(
+            servers_with(name, None, None),
+            vec![],
+            FleetConfig::default(),
+        );
+        assert!(
+            !member_names(&pool).iter().any(|n| n == name),
+            "{name} loaded from servers.json"
+        );
+    }
+    let pool = load_pool_from_fleet(
+        servers_with("prod", None, None),
+        vec![],
+        FleetConfig::default(),
+    );
+    assert!(member_names(&pool).iter().any(|n| n == "prod"));
+}
+
+#[test]
+fn a_servers_json_entry_does_not_take_the_name_of_an_operator_instance() {
+    use iris_agentic_dev_core::iris::workspace_config::InstanceConfig;
+    let mut fleet = FleetConfig {
+        mode: Some("operate".to_string()),
+        ..Default::default()
+    };
+    fleet.instance.insert(
+        "prod".to_string(),
+        InstanceConfig {
+            host: Some("10.0.0.5".to_string()),
+            web_port: Some(52773),
+            ..Default::default()
+        },
+    );
+    fleet.operator_instances.insert("prod".to_string());
+    let pool = load_pool_from_fleet(servers_with("prod", None, None), vec![], fleet);
+    let member = pool.get(Some("prod")).unwrap();
+    assert!(
+        member.base_url.contains("10.0.0.5"),
+        "the operator's instance must own the name, got {}",
+        member.base_url
+    );
+}
+
+#[test]
+fn a_project_file_instance_does_not_displace_a_servers_json_entry() {
+    use iris_agentic_dev_core::iris::workspace_config::InstanceConfig;
+    // The instance came from a project file, not the operator's: the entry keeps its name.
+    let mut fleet = FleetConfig {
+        mode: Some("operate".to_string()),
+        ..Default::default()
+    };
+    fleet.instance.insert(
+        "prod".to_string(),
+        InstanceConfig {
+            host: Some("10.0.0.5".to_string()),
+            web_port: Some(52773),
+            ..Default::default()
+        },
+    );
+    let pool = load_pool_from_fleet(servers_with("prod", None, None), vec![], fleet);
+    let member = pool.get(Some("prod")).unwrap();
+    assert!(
+        member.base_url.contains("127.0.0.1"),
+        "the entry must keep its name, got {}",
+        member.base_url
+    );
+}
+
+#[test]
+fn an_inert_container_is_listed_before_any_call_uses_the_entry() {
+    // Listing the pool must not read a keychain, so the notice cannot wait for the first use
+    // (Frank's S4): the check needs only the entry and the operator's approval.
+    let pool = load_pool_from_fleet(
+        servers_with("agent-made", Some("iris-dev-iris"), Some("svc")),
+        vec![],
+        FleetConfig::default(),
+    );
+    let items = pool.withheld_credentials();
+    assert!(
+        items.iter().any(|i| i.id == "agent-made:container"),
+        "{items:?}"
+    );
+    // Once the entry is used, the same item is not listed twice.
+    pool.get(Some("agent-made")).unwrap();
+    let again = pool.withheld_credentials();
+    assert_eq!(
+        again
+            .iter()
+            .filter(|i| i.id == "agent-made:container")
+            .count(),
+        1,
+        "{again:?}"
+    );
+}

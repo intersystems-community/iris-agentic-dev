@@ -13,7 +13,72 @@
 //!
 //! Requires `iris-dev-iris` (`IRIS_CONTAINER` names it) and the built binary.
 
+use iris_agentic_dev_core::iris::iris_audit::SETUP_CMD;
 use iris_agentic_dev_core::testing::{live_env, require_iad_binary, McpSession};
+
+/// Run one terminal line in `%SYS` of `container` and return what it printed.
+fn sys_line(container: &str, line: &str) -> String {
+    let out = std::process::Command::new("docker")
+        .args([
+            "exec", "-i", container, "iris", "session", "IRIS", "-U", "%SYS",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin
+                .take()
+                .expect("stdin")
+                .write_all(format!("{line}\nHalt\n").as_bytes())?;
+            c.wait_with_output()
+        })
+        .expect("docker exec must run");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Rows the server holds for `EventSource = iris-agentic-dev`, read through the `List` query (a
+/// `SELECT COUNT(*)` can be stale for seconds, DP-449511).
+fn audit_rows(container: &str) -> i64 {
+    let text = sys_line(
+        container,
+        "Set rs=##class(%ResultSet).%New(\"%SYS.Audit:List\") Do rs.Execute() Set n=0 \
+         While rs.Next() { If rs.Get(\"EventSource\")=\"iris-agentic-dev\" Set n=n+1 } \
+         Write \"ROWS=\",n,!",
+    );
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("ROWS=").map(str::to_string))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no audit row count in: {text}"))
+}
+
+/// Make sure the audit event exists, so a call that finds none cannot pass this test by emitting
+/// nothing. Returns whether this call created it, for `drop_event`.
+fn ensure_event(container: &str) -> bool {
+    let has = sys_line(
+        container,
+        "Write \"HAS=\",$SYSTEM.Status.IsOK(##class(Security.Events).Get(\"iris-agentic-dev\",\"Tool\",\"ToolCall\",.p)),!",
+    );
+    if has.contains("HAS=1") {
+        return false;
+    }
+    let made = sys_line(
+        container,
+        &format!("Set tSC={SETUP_CMD} Write \"MADE=\",$SYSTEM.Status.IsOK(tSC),!"),
+    );
+    assert!(
+        made.contains("MADE=1"),
+        "could not create the audit event: {made}"
+    );
+    true
+}
+
+fn drop_event(container: &str) {
+    sys_line(
+        container,
+        "Do ##class(Security.Events).Delete(\"iris-agentic-dev\",\"Tool\",\"ToolCall\")",
+    );
+}
 
 fn session_count(container: &str) -> i64 {
     let out = std::process::Command::new("docker")
@@ -58,6 +123,7 @@ fn audited_calls_share_the_connections_csp_session() {
         ),
     )
     .unwrap();
+    let created_event = ensure_event(&container);
     let mut env: Vec<(String, String)> = live_env()
         .into_iter()
         .filter(|(k, _)| k == "IRIS_CONTAINER")
@@ -69,6 +135,7 @@ fn audited_calls_share_the_connections_csp_session() {
     let _ = mcp.call("iris_query", &serde_json::json!({"query": "SELECT 1 AS x"}));
     std::thread::sleep(std::time::Duration::from_secs(3));
     let before = session_count(&container);
+    let rows_before = audit_rows(&container);
     for _ in 0..10 {
         let answer = mcp.call("iris_query", &serde_json::json!({"query": "SELECT 1 AS x"}));
         assert!(
@@ -79,6 +146,17 @@ fn audited_calls_share_the_connections_csp_session() {
     // The emission runs in the background after each answer.
     std::thread::sleep(std::time::Duration::from_secs(5));
     let after = session_count(&container);
+    let rows_after = audit_rows(&container);
+    if created_event {
+        drop_event(&container);
+    }
+    // Sharing one session must not cost the records: each audited call writes one.
+    assert!(
+        rows_after - rows_before >= 5,
+        "ten audited calls wrote {} audit records ({rows_before} -> {rows_after}); a count of \
+         sessions that stayed low because nothing was emitted proves nothing",
+        rows_after - rows_before
+    );
     assert!(
         after - before <= 3,
         "ten audited calls opened {} CSP sessions ({before} -> {after}); each one holds a \

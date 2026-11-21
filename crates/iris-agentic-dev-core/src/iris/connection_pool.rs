@@ -63,6 +63,9 @@ struct Member {
     /// The connection with its secrets, and the credentials held back, once the first request
     /// asked for them. Set at most once, then reused.
     resolved: std::sync::OnceLock<ResolvedMember>,
+    /// What is held back and known without a keychain read, listed from the first listing on: a
+    /// `servers.json` container the operator has not approved.
+    notices: Vec<crate::iris::config_sources::SetAsideItem>,
 }
 
 struct ResolvedMember {
@@ -76,6 +79,7 @@ impl Member {
             shell: Arc::new(conn),
             resolver: None,
             resolved: std::sync::OnceLock::new(),
+            notices: Vec::new(),
         }
     }
 
@@ -155,10 +159,13 @@ impl ConnectionPool {
         let mut items: Vec<_> = self
             .instances
             .values()
-            .filter_map(|m| m.resolved.get())
-            .flat_map(|r| r.withheld.iter().cloned())
+            .flat_map(|m| {
+                let resolved = m.resolved.get().into_iter().flat_map(|r| r.withheld.iter());
+                m.notices.iter().chain(resolved).cloned()
+            })
             .collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
+        items.dedup_by(|a, b| a.id == b.id);
         items
     }
 
@@ -388,6 +395,14 @@ impl ConnectionPoolBuilder {
             ..Member::complete(conn)
         };
         self.push(name, member, is_default, source);
+    }
+
+    /// List `item` as held back for the member `name` from the first listing on, with no secret
+    /// read. A name the builder does not hold (a duplicate that lost) takes nothing.
+    pub fn add_notice(&mut self, name: &str, item: crate::iris::config_sources::SetAsideItem) {
+        if let Some((_, m)) = self.instances.iter_mut().find(|(n, _)| n == name) {
+            m.notices.push(item);
+        }
     }
 
     fn push(&mut self, name: String, member: Member, is_default: bool, source: &str) {
@@ -807,7 +822,18 @@ pub fn load_pool_from_fleet(
 
     // ── Source 1: iad-native servers.json ────────────────────────────────────
     let native_default = native_cfg.default.clone();
+    let operate = fleet.mode.as_deref() == Some("operate");
     for (name, entry) in &native_cfg.servers {
+        // Names the operator's rows stand on: `default`, `_env` and an operator `[instance.*]`. An
+        // entry saved under one would load first and take its `[policy.<name>]` rows.
+        if crate::iris::servers_config::reserved_name(name)
+            || (operate && fleet.operator_instances.contains(name))
+        {
+            tracing::warn!(
+                "INVALID_CONFIG: servers.json entry '{name}' skipped: the name is the operator's own"
+            );
+            continue;
+        }
         let is_default = native_default.as_deref() == Some(name.as_str());
         let mut conn = match native_connection(name, entry) {
             Ok(c) => c,
@@ -840,12 +866,11 @@ pub fn load_pool_from_fleet(
                 .as_deref()
                 .filter(|_| entry.password_endpoint.as_deref() == Some(conn.base_url.as_str()));
             fill_service_password(conn, &member, plaintext_service_password);
-            found
-                .withheld
-                .into_iter()
-                .chain(container_withheld.clone())
-                .collect()
+            found.withheld.into_iter().collect()
         });
+        if let Some(item) = container_withheld {
+            builder.add_notice(name, item);
+        }
     }
 
     // ── Source 2: VS Code / Cursor Server Manager settings.json ──────────────

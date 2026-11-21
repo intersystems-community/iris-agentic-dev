@@ -490,6 +490,11 @@ pub struct FleetConfig {
     /// leg does not open it: that leg runs as the container's OS user.
     #[serde(skip)]
     pub untrusted_containers: std::collections::HashSet<String>,
+    /// Names of the `[instance.*]` blocks the operator file defines. A `servers.json` entry of the
+    /// same name is not loaded: it would take the name first, and with it the operator's
+    /// `[policy.<name>]` and `[instance.<name>]` rows.
+    #[serde(skip)]
+    pub operator_instances: std::collections::HashSet<String>,
 }
 
 /// Resolve the workspace root path.

@@ -807,6 +807,11 @@ procedure as the connection account, and only IRIS privileges limit that. The co
 put, `iris_compile`, `iris_source_control`) keeps running as the connection account, so source
 control attributes edits to a real user.
 
+The terminal calls iad makes for itself (the docker-only `iris_compile`, stored-source reads,
+`skill_forget`, `force_writable`) drop to the same account through the login guard, and fail with
+`SERVICE_ACCOUNT_LOGIN_FAILED` when they cannot. `execAsOsUser` does not cover them: it applies to
+the agent's own code only, so a server where the guard cannot work has no docker-only compile.
+
 **Running as the container's OS user instead.** Where the login guard cannot work, set
 `IAD_EXEC_AS_OS_USER=1` in the environment your MCP client launches iad with, or
 `exec_as_os_user = true` (all servers) or `[policy.<name>] execAsOsUser = true` (one server)

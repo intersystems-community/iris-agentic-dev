@@ -1294,6 +1294,38 @@ impl IrisConnection {
         false
     }
 
+    /// The account the terminal drops to before it runs code: the service account this connection
+    /// is paired with, else `None` (the container's OS user). A named pool member uses its own
+    /// `service_username`; the default connection uses `IRIS_SERVICE_USERNAME`; a service
+    /// account's connection names itself. Without it, every terminal call that iad makes for
+    /// itself (the docker-only compile, stored-source reads, `skill_forget`) would run as the
+    /// container's OS user in the container the approval names.
+    pub fn terminal_login(&self) -> Option<String> {
+        let own = if self.member.named_member {
+            non_blank(self.member.service_username.clone())
+        } else {
+            non_blank(std::env::var("IRIS_SERVICE_USERNAME").ok())
+        };
+        non_blank(self.member.expect_user.clone()).or(own)
+    }
+
+    /// The terminal target for iad's own code on this connection, `ssh_host` or not.
+    pub fn own_terminal_target(&self, ssh_host: Option<&str>) -> anyhow::Result<TerminalTarget> {
+        let container = self
+            .default_container()
+            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
+        let login = self.terminal_login();
+        if let Some(user) = &login {
+            crate::tools::exec::validate_service_username(user).map_err(|e| anyhow::anyhow!(e))?;
+        }
+        Ok(TerminalTarget {
+            container,
+            ssh_host: ssh_host.map(str::to_string),
+            login,
+            ssh_strict: self.member.ssh_strict,
+        })
+    }
+
     /// Execute ObjectScript code via docker exec (iris session stdin).
     ///
     /// LIMITATION: IRIS terminal sessions wrap stdin at ~80 columns when code is
@@ -1302,19 +1334,11 @@ impl IrisConnection {
     /// user code into a temp class with no line-length restriction.
     ///
     /// This method is preserved for environments without Atelier REST access, and for code iad
-    /// wrote itself: it runs as the container's OS user in `IRIS_CONTAINER`, read fresh on each
-    /// call. Code the agent wrote goes through `tools::exec`, which names the container and the
-    /// identity.
+    /// wrote itself. It drops to the connection's service account when it has one
+    /// ([`Self::terminal_login`]) and otherwise runs as the container's OS user. Code the agent
+    /// wrote goes through `tools::exec`, which names the container and the identity.
     pub async fn execute(&self, code: &str, namespace: &str) -> anyhow::Result<String> {
-        let container = self
-            .default_container()
-            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
-        let target = TerminalTarget {
-            container,
-            ssh_host: None,
-            login: None,
-            ssh_strict: self.member.ssh_strict,
-        };
+        let target = self.own_terminal_target(None)?;
         self.execute_terminal(code, namespace, &target)
             .await
             .map(|o| o.text)
@@ -1327,15 +1351,7 @@ impl IrisConnection {
         namespace: &str,
         ssh_host: &str,
     ) -> anyhow::Result<String> {
-        let container = self
-            .default_container()
-            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
-        let target = TerminalTarget {
-            container,
-            ssh_host: Some(ssh_host.to_string()),
-            login: None,
-            ssh_strict: self.member.ssh_strict,
-        };
+        let target = self.own_terminal_target(Some(ssh_host))?;
         self.execute_terminal(code, namespace, &target)
             .await
             .map(|o| o.text)

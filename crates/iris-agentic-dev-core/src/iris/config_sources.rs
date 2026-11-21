@@ -1522,6 +1522,7 @@ impl ConfigSnapshot {
         let ws_fleet = self.workspace_layer.as_ref().map(fleet_of);
         if let Some(f) = &op_fleet {
             fleet.instance.extend(f.instance.clone());
+            fleet.operator_instances = f.instance.keys().cloned().collect();
         }
         let mut shadowed: BTreeSet<String> = BTreeSet::new();
         if let Some(f) = &ws_fleet {

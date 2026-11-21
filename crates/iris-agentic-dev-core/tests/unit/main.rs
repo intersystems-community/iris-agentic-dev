@@ -252,6 +252,7 @@ mod test_telemetry_redact;
 mod test_telemetry_sink_141;
 mod test_telemetry_types;
 mod test_template_roles_141;
+mod test_terminal_login_172;
 mod test_test_target_layout;
 mod test_testing_helpers;
 mod test_throwaway_start_141;
