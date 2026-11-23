@@ -35,6 +35,10 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; only reachable via the keyring Linux backend" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; only reachable via the keyring Linux backend" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; only reachable via the keyring Linux backend" },
+    # chrono: no fixed release exists, and it is a direct dependency of core as well as of rmcp and
+    # schemars, so there is nothing to swap out. Drop this once chrono has a maintainer or rmcp and
+    # schemars move off it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed release; also pulled in by rmcp and schemars" },
 ]
 
 [licenses]
