@@ -78,6 +78,49 @@ fn a_member_with_its_own_account_uses_it_and_not_the_env_account() {
     );
 }
 
+// Round 4, A1: an alias of the default sits at the default's own address and, on a docker-only
+// default, shares its container. The account on its servers.json entry is what `iris_add_server`
+// wrote, so the agent chose it. The guard's login needs no password, so honouring it would run
+// agent code as any account the agent names.
+#[test]
+fn an_alias_of_the_default_ignores_the_account_its_entry_names() {
+    assert_eq!(
+        decide_identity(&inputs(
+            Some("svc"),
+            false,
+            IdentityTarget::AliasOfDefault,
+            Some("_SYSTEM")
+        )),
+        service("svc", IdentitySource::ServiceAccountEnv),
+        "the operator's env account wins over the entry's"
+    );
+    assert_eq!(
+        decide_identity(&inputs(
+            None,
+            false,
+            IdentityTarget::AliasOfDefault,
+            Some("_SYSTEM")
+        )),
+        IdentityDecision::Primary,
+        "with no env account the entry's cannot stand in for it"
+    );
+}
+
+#[test]
+fn a_withheld_env_account_is_not_bypassed_by_an_alias_that_names_its_own() {
+    assert_eq!(
+        decide_identity(&inputs(
+            Some("svc"),
+            true,
+            IdentityTarget::AliasOfDefault,
+            Some("_SYSTEM")
+        )),
+        IdentityDecision::Refused {
+            code: "SERVICE_ACCOUNT_WITHHELD"
+        }
+    );
+}
+
 #[test]
 fn a_member_with_no_account_is_refused_when_the_env_account_is_set() {
     assert_eq!(

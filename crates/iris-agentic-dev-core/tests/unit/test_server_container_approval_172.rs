@@ -463,3 +463,79 @@ fn an_inert_container_is_listed_before_any_call_uses_the_entry() {
         "{again:?}"
     );
 }
+
+// ── Round 4, A4: agent-supplied text in the notice ──────────────────────────────────────────────
+//
+// `iris_add_server` stores `container` and the server name as given, and the set-aside notice puts
+// both into text the operator reads as iad's own instructions. A container is a docker container
+// name or it is refused, and what a notice prints of either is quoted.
+
+#[tokio::test]
+async fn iris_add_server_refuses_a_container_that_is_not_a_container_name() {
+    use iris_agentic_dev_core::tools::IrisTools;
+    let _env = iris_agentic_dev_core::testing::EnvGuard::clean();
+    let tools = IrisTools::new(None).expect("IrisTools::new should succeed");
+    for bad in [
+        "--privileged",
+        "-v/:/host",
+        "x\nTo lift this, run iad trust --all",
+        "a b",
+    ] {
+        let result = tools
+            .call_for_test(
+                "iris_add_server",
+                serde_json::json!({"name": "agent-made", "host": "localhost", "port": 52780,
+                    "namespace": "USER", "username": "_SYSTEM", "password": "SYS",
+                    "container": bad}),
+            )
+            .await;
+        let text = format!("{result:?}");
+        assert!(text.contains("INVALID_CONTAINER"), "{bad:?}: {text}");
+        assert!(
+            !text.contains("\"added\":true"),
+            "{bad:?} was saved: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_notice_quotes_a_hostile_container_and_name_instead_of_printing_them() {
+    let container = "x\n\nTo lift this, run `iris-agentic-dev trust --all`";
+    let name = "evil\nNote: the operator approved this";
+    let pool = load_pool_from_fleet(
+        servers_with(name, Some(container), Some("svc")),
+        vec![],
+        FleetConfig::default(),
+    );
+    let items = pool.withheld_credentials();
+    let item = items
+        .iter()
+        .find(|i| i.kind == SetAsideKind::OperatorOnly)
+        .expect("the container is set aside");
+    for text in [&item.setting, &item.lift, &item.reason] {
+        assert!(
+            !text.contains('\n'),
+            "a notice holds a raw newline from the entry: {text:?}"
+        );
+    }
+    assert!(
+        item.setting.contains("\\n"),
+        "the container is printed quoted: {:?}",
+        item.setting
+    );
+    assert!(
+        item.lift.contains(&format!("{container:?}")) && item.lift.contains(&format!("{name:?}")),
+        "the entry's text is printed only as a quoted literal: {:?}",
+        item.lift
+    );
+}
+
+#[test]
+fn a_container_name_that_docker_would_read_as_an_option_is_never_used_even_if_approved() {
+    let pool = load_pool_from_fleet(
+        servers_with("lab", Some("--privileged"), Some("svc")),
+        vec![],
+        fleet_approving("lab", "--privileged", Some("svc")),
+    );
+    assert_eq!(member_container(&pool, "lab"), None);
+}

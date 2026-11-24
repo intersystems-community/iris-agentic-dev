@@ -1315,6 +1315,20 @@ impl IrisConnection {
             .default_container()
             .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
         let login = self.terminal_login();
+        // Agent code on a member with no account is refused while the operator has set one
+        // (`decide_identity`); iad's own calls follow it, or they would run as the container's OS
+        // user in a container the operator opened for a named account.
+        if login.is_none()
+            && self.member.named_member
+            && non_blank(std::env::var("IRIS_SERVICE_USERNAME").ok()).is_some()
+        {
+            anyhow::bail!(
+                "{}: this server names a container but no service account, and \
+                 IRIS_SERVICE_USERNAME is set, so iad will not run its own terminal calls on it \
+                 as the container's OS user. Give the server a service_username.",
+                crate::tools::exec::ERR_SERVICE_ACCOUNT_UNCONFIGURED
+            );
+        }
         if let Some(user) = &login {
             crate::tools::exec::validate_service_username(user).map_err(|e| anyhow::anyhow!(e))?;
         }

@@ -8821,6 +8821,16 @@ Methods:
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty());
+        // Docker's own rule for a name, before anything is written: the name goes into the
+        // operator's notices and into a `docker exec` argument.
+        if let Some(c) = container {
+            if let Err(message) = crate::iris::connection::validate_container_name(c) {
+                return err_result(serde_json::json!({
+                    "error_code": "INVALID_CONTAINER",
+                    "message": message
+                }));
+            }
+        }
 
         if servers_config::reserved_name(&p.name) {
             return err_result(serde_json::json!({

@@ -128,7 +128,8 @@ pub struct IdentityInputs<'a> {
     /// `credentials_withheld` names the service account: a workspace file chose the host.
     pub withheld: bool,
     pub target: IdentityTarget,
-    /// The member's own `service_username`.
+    /// The member's own `service_username`. Read for `Member` only; an alias of the default
+    /// takes the operator's account.
     pub own_account: Option<&'a str>,
 }
 
@@ -146,18 +147,19 @@ pub enum IdentityDecision {
 
 /// R2 section 3, as a table.
 ///
-/// The env account belongs to the default connection and to what is the same instance. A member
-/// with its own account uses it. A member with none is refused while the env account is set,
+/// The env account belongs to the default connection and to what is the same instance, so an
+/// alias of the default takes it too and never the account its own entry names: `servers.json`
+/// is written by `iris_add_server`, and on a docker-only default the guard's login needs no
+/// password, so an entry's account would let the agent pick who its code runs as. A member with
+/// its own account uses it. A member with none is refused while the env account is set,
 /// because falling back to the member's primary user would defeat the operator's intent, and
 /// sending the env account to a host it was never paired with would leak its password.
 pub fn decide_identity(i: &IdentityInputs<'_>) -> IdentityDecision {
     match i.target {
-        IdentityTarget::Member | IdentityTarget::AliasOfDefault if i.own_account.is_some() => {
-            IdentityDecision::Service {
-                user: i.own_account.unwrap_or_default().to_string(),
-                source: IdentitySource::ServiceAccountServer,
-            }
-        }
+        IdentityTarget::Member if i.own_account.is_some() => IdentityDecision::Service {
+            user: i.own_account.unwrap_or_default().to_string(),
+            source: IdentitySource::ServiceAccountServer,
+        },
         IdentityTarget::Member => {
             if i.env_account.is_some() {
                 IdentityDecision::Refused {

@@ -816,9 +816,19 @@ put, `iris_compile`, `iris_source_control`) keeps running as the connection acco
 control attributes edits to a real user.
 
 The terminal calls iad makes for itself (the docker-only `iris_compile`, stored-source reads,
-`skill_forget`, `force_writable`) drop to the same account through the login guard, and fail with
-`SERVICE_ACCOUNT_LOGIN_FAILED` when they cannot. `execAsOsUser` does not cover them: it applies to
-the agent's own code only, so a server where the guard cannot work has no docker-only compile.
+`skill_forget`, `force_writable`) drop to the same account through the login guard when one is
+configured, and fail with `SERVICE_ACCOUNT_LOGIN_FAILED` when they cannot. Without
+`IRIS_SERVICE_USERNAME` the default connection's container still runs them as its operating-system
+user, as before. A server that names a container but no account of its own is refused while
+`IRIS_SERVICE_USERNAME` is set, for these calls as for the agent's code. `execAsOsUser` does not
+cover them: it applies to the agent's own code only, so a server where the guard cannot work has
+no docker-only compile.
+
+A server that shares the default connection's address (an alias of it) takes the operator's
+`IRIS_SERVICE_USERNAME`. The `service_username` saved in its `servers.json` entry, which
+`iris_add_server` writes, does not choose the account. `container` in an entry must be a docker
+container name (letters, digits, `_ . -`, starting with a letter or digit); `iris_add_server`
+refuses anything else with `INVALID_CONTAINER`.
 
 **Running as the container's OS user instead.** Where the login guard cannot work, set
 `IAD_EXEC_AS_OS_USER=1` in the environment your MCP client launches iad with, or

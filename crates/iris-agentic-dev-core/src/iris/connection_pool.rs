@@ -677,32 +677,57 @@ fn approved_container<'a>(
         .as_deref()
         .map(str::trim)
         .filter(|u| !u.is_empty());
-    let covered = matches!(
-        approved,
-        Some((c, Some(u))) if c == container && account == Some(u)
-    );
+    // A name docker would read as an option never reaches a docker exec, approved or not.
+    let well_formed = crate::iris::connection::validate_container_name(container).is_ok();
+    let covered = well_formed
+        && matches!(
+            approved,
+            Some((c, Some(u))) if c == container && account == Some(u)
+        );
     if covered {
         return (Some(container), None);
     }
+    // `container` and `name` are text an agent saved with `iris_add_server`; the notice reaches
+    // the operator as iad's own words, so both are printed quoted (a newline shows as `\n`).
+    let (q_name, q_container) = (quote_for_notice(name), format!("{container:?}"));
+    let reason = if well_formed {
+        "the container was saved in servers.json, where iris_add_server writes it; a docker exec \
+         fallback runs as the container's OS user and checks no password, so only the operator \
+         can open it, for the service account the operator names"
+    } else {
+        "the container name is not a docker container name (letters, digits, _ . -, starting \
+         with a letter or digit), so it is never used, whatever the operator's file says"
+    };
     let item = crate::iris::config_sources::SetAsideItem {
         id: format!("{name}:container"),
         part: None,
         kind: crate::iris::config_sources::SetAsideKind::OperatorOnly,
-        setting: format!("servers.json container = \"{container}\""),
+        setting: format!("servers.json container = {q_container}"),
         server: Some(name.to_string()),
         file: None,
-        reason: "the container was saved in servers.json, where iris_add_server writes it; a \
-                 docker exec fallback runs as the container's OS user and checks no password, so \
-                 only the operator can open it, for the service account the operator names"
-            .to_string(),
+        reason: reason.to_string(),
         lift: format!(
-            "the operator names container \"{container}\" and the service account it runs as for \
-             server `{name}` in the operator configuration (`[policy.{name}] container` and \
+            "the operator names container {q_container} and the service account it runs as for \
+             server {q_name} in the operator configuration (`[policy.{q_name}] container` and \
              `serviceUsername`, see docs/connecting.md), the entry names the same account, and \
              iad restarts"
         ),
     };
     (None, Some(item))
+}
+
+/// A server name as a notice prints it: bare when it is a TOML bare key, else quoted with its
+/// control characters escaped. `[policy.lab]` stays readable and `[policy."a\nb"]` is still valid.
+fn quote_for_notice(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    if bare {
+        name.to_string()
+    } else {
+        format!("{name:?}")
+    }
 }
 
 /// Give a pool member its own restricted account and container (spec 141, R2).

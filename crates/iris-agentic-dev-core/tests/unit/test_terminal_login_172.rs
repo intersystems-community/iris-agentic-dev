@@ -104,6 +104,63 @@ fn a_named_member_does_not_borrow_the_operators_account_or_container() {
     assert!(conn.own_terminal_target(None).is_err());
 }
 
+// Round 4, A2: a member with a container and no account of its own, while the operator has set
+// `IRIS_SERVICE_USERNAME`. Agent code on it is refused (`decide_identity`); iad's own calls ran as
+// the container's OS user. They follow the same rule.
+fn member_with_container_and_no_account() -> iris_agentic_dev_core::iris::connection::IrisConnection
+{
+    let mut conn = iris_agentic_dev_core::iris::connection::IrisConnection::new(
+        "http://127.0.0.1:9",
+        "USER",
+        "_SYSTEM",
+        "x",
+        iris_agentic_dev_core::iris::connection::DiscoverySource::EnvVar,
+    );
+    conn.member.named_member = true;
+    conn.member.container = Some("lab-iris".to_string());
+    conn
+}
+
+#[test]
+fn a_member_with_a_container_and_no_account_is_refused_while_the_operator_set_one() {
+    let mut env = EnvGuard::clean();
+    env.set("IRIS_SERVICE_USERNAME", "ops_svc");
+    let conn = member_with_container_and_no_account();
+    for ssh in [None, Some("host.example")] {
+        let err = conn.own_terminal_target(ssh).unwrap_err().to_string();
+        assert!(
+            err.contains("SERVICE_ACCOUNT_UNCONFIGURED_FOR_SERVER"),
+            "{ssh:?}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_member_with_a_container_and_no_account_runs_as_itself_when_the_operator_set_none() {
+    let _env = EnvGuard::clean();
+    let conn = member_with_container_and_no_account();
+    let target = conn.own_terminal_target(None).unwrap();
+    assert_eq!(target.login, None);
+    assert_eq!(target.container, "lab-iris");
+}
+
+#[test]
+fn the_default_connection_with_no_env_account_runs_iads_own_calls_as_the_os_user() {
+    let mut env = EnvGuard::clean();
+    env.set("IRIS_CONTAINER", "default-iris");
+    let conn = iris_agentic_dev_core::iris::connection::IrisConnection::new(
+        "http://127.0.0.1:1",
+        "USER",
+        "_SYSTEM",
+        "x",
+        iris_agentic_dev_core::iris::connection::DiscoverySource::EnvVar,
+    );
+    assert_eq!(conn.terminal_login(), None);
+    let target = conn.own_terminal_target(None).unwrap();
+    assert_eq!(target.login, None);
+    assert_eq!(target.container, "default-iris");
+}
+
 #[test]
 fn an_account_name_with_a_control_character_is_refused_before_a_line_is_built() {
     let _env = EnvGuard::clean();
