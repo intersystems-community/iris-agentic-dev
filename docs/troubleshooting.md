@@ -447,6 +447,9 @@ docker_only = true
 container = "your-container-name"
 ```
 
+Run `iris-agentic-dev trust` in the project directory once: a project file's `container` is set
+aside until you do (`check_config` lists it under `set_aside`).
+
 Community IRIS images (`iris-community:*`) still have PWS on 52773 — unaffected.
 
 ---

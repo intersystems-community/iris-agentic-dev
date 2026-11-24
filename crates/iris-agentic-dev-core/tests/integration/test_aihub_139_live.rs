@@ -1289,8 +1289,9 @@ fn aihub_139_docker_only_reads_the_dictionary() {
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
         format!(
-            "docker_only = true\ncontainer = \"{}\"\nnamespace = \"{}\"\n",
-            env.container, env.namespace
+            // The container is IRIS_CONTAINER below: a project file's own waits for trust.
+            "docker_only = true\nnamespace = \"{}\"\n",
+            env.namespace
         ),
     )
     .unwrap();

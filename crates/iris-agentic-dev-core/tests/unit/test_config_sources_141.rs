@@ -339,11 +339,11 @@ fn an_untrusted_file_cannot_turn_off_tls_or_name_an_ssh_host() {
     assert_eq!(cfg.tls_verify, None, "validation stays on");
     assert_eq!(cfg.ssh_host, None, "no remote docker host");
     assert_eq!(
-        cfg.container.as_deref(),
-        Some("c"),
-        "connection details still apply"
+        cfg.container, None,
+        "the container is a loosening setting too (test_project_container_172)"
     );
     for id in [
+        "workspace:container",
         "workspace:tls_verify",
         "workspace:ssh_host",
         "workspace:service_username",
@@ -365,6 +365,7 @@ fn an_untrusted_file_cannot_turn_off_tls_or_name_an_ssh_host() {
     // Trusted: the settings apply and nothing is set aside for them.
     let lines = [
         "connection.container = \"c\"",
+        "container = \"c\"",
         "instance.p.address = \"http://p.example:52773\"",
         "instance.p.tls_verify = false",
         "service_username = \"svc\"",

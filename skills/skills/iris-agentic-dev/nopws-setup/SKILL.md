@@ -36,6 +36,10 @@ container = "my-iris-ai-container"
 # ssh_host = "myserver.internal"
 ```
 
+A project file's `container` and `ssh_host` wait for the operator to run `iris-agentic-dev trust` in
+the project directory. An agent cannot run it. Until then iad lists both under `set_aside` in
+`check_config`. Naming the container in `IRIS_CONTAINER` or the home-directory file needs no trust.
+
 `nopws = true` is semantically equivalent to `docker_only = true` for routing purposes.
 Setting either one activates the docker exec path. Setting `nopws = true` is preferred
 when the reason is a NoPWS build (documents intent).

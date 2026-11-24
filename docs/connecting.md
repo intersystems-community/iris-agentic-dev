@@ -68,6 +68,10 @@ go:
 - `tls_verify = false`, on the connection or on an `[instance.<name>]` block;
 - `ssh_host`, which names the machine your code runs on;
 - `service_username`, which names the account your code runs as;
+- `container` at the top level of a project file, which names the container the docker exec
+  fallback runs in as the container's OS user. A container you name yourself (the home-directory
+  file, `IRIS_CONTAINER`, a flag) needs no trust. `iris-agentic-dev init` writes one and tells you
+  to run `trust`;
 - `[instance.<name>] container`, which opens the docker exec fallback, and that runs as the
   container's OS user. Without trust the container still names the instance (a role declared on it
   keeps matching), but the fallback does not use it;
@@ -299,6 +303,10 @@ Or configure manually:
 container = "myapp-iris"
 namespace = "MYAPP"
 ```
+
+A project file's `container` is a loosening setting, so iad sets it aside until you run
+`iris-agentic-dev trust` in the project directory (see [Trust](#trust)). To skip the step, name the
+container in your home-directory file or in `IRIS_CONTAINER`.
 
 ---
 

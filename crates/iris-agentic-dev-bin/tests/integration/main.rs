@@ -38,6 +38,7 @@ mod test_enum_commands;
 mod test_exec_live;
 mod test_host_paths_141;
 mod test_http_transport;
+mod test_init_trust_172;
 mod test_mcp_binary_config;
 mod test_mcp_sigterm_130;
 mod test_no_eager_keychain_141;

@@ -1209,7 +1209,7 @@ fn docker_only_session() -> (McpSession, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
-        format!("docker_only = true\ncontainer = \"{container}\"\nnamespace = \"USER\"\n"),
+        "docker_only = true\nnamespace = \"USER\"\n", // the container is IRIS_CONTAINER: a project file's own waits for trust,
     )
     .unwrap();
     let env: Vec<(String, String)> = [

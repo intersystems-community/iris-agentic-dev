@@ -198,7 +198,9 @@ fn a_project_file_that_names_no_target_does_not_choose_the_connection() {
         Some("elsewhere"),
     );
     assert!(snap.file_chooses_connection());
-    let snap = load("", Some("container = \"c\"\n"), Some("elsewhere"));
+    // A project file that names a container chooses the connection only once the operator trusts
+    // it (`test_project_container_172`); `docker_only` is the other way to name a target.
+    let snap = load("", Some("docker_only = true\n"), Some("elsewhere"));
     assert!(snap.file_chooses_connection());
 }
 

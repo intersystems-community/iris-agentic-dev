@@ -160,16 +160,16 @@ fn the_legacy_file_name_still_loads() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join(".iris-dev.toml"),
-        "container = \"legacy\"\n",
+        "namespace = \"legacy\"\n",
     )
     .expect("write legacy config");
     let path = dir.path().to_str().expect("utf-8 path");
 
     let cfg = load_workspace_config(Some(path)).expect("legacy config must load");
-    assert_eq!(cfg.container.as_deref(), Some("legacy"));
+    assert_eq!(cfg.namespace.as_deref(), Some("legacy"));
 
     let (cfg, loaded) = load_workspace_config_with_path(Some(path)).expect("legacy must load");
-    assert_eq!(cfg.container.as_deref(), Some("legacy"));
+    assert_eq!(cfg.namespace.as_deref(), Some("legacy"));
     assert!(loaded.ends_with(".iris-dev.toml"));
 }
 
@@ -179,18 +179,18 @@ fn the_current_file_name_wins_over_the_legacy_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
-        "container = \"current\"\n",
+        "namespace = \"current\"\n",
     )
     .expect("write current config");
     std::fs::write(
         dir.path().join(".iris-dev.toml"),
-        "container = \"legacy\"\n",
+        "namespace = \"legacy\"\n",
     )
     .expect("write legacy config");
     let path = dir.path().to_str().expect("utf-8 path");
 
     let (cfg, loaded) = load_workspace_config_with_path(Some(path)).expect("config must load");
-    assert_eq!(cfg.container.as_deref(), Some("current"));
+    assert_eq!(cfg.namespace.as_deref(), Some("current"));
     assert!(loaded.ends_with(".iris-agentic-dev.toml"));
 }
 
@@ -218,16 +218,16 @@ fn objectscript_workspace_outranks_the_argument() {
     let arg_dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         env_dir.path().join(".iris-agentic-dev.toml"),
-        "container = \"from-env\"\n",
+        "namespace = \"from-env\"\n",
     )
     .expect("write env config");
     std::fs::write(
         arg_dir.path().join(".iris-agentic-dev.toml"),
-        "container = \"from-arg\"\n",
+        "namespace = \"from-arg\"\n",
     )
     .expect("write arg config");
     env_guard.set("OBJECTSCRIPT_WORKSPACE", env_dir.path());
 
     let cfg = load_workspace_config(arg_dir.path().to_str()).expect("config must load");
-    assert_eq!(cfg.container.as_deref(), Some("from-env"));
+    assert_eq!(cfg.namespace.as_deref(), Some("from-env"));
 }

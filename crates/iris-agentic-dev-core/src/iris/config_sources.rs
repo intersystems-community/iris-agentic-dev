@@ -101,7 +101,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("read_only", Tightening, "strict turns the scratch-class tools off", "read_only = \"strict\"\n"),
     decl("disabled_tools", Tightening, "removes tools", "disabled_tools = [\"iris_execute\"]\n"),
     decl("enabled_tools", Tightening, "an allowlist can only remove tools", "enabled_tools = [\"iris_info\"]\n"),
-    decl("container", Neutral, "names a container; the address it makes is bound by the trust entry", "container = \"c\"\n"),
+    decl("container", Loosening, "opens the docker leg, which runs as the container's OS user and checks no password, on a container the file names", "container = \"c\"\n"),
     decl("namespace", Neutral, "default namespace; reaches no further than the account's own rights", "namespace = \"USER\"\n"),
     decl("host", Neutral, "where the server is; credentials follow the address, which trust records", "host = \"h\"\n"),
     decl("web_port", Neutral, "where the server is", "web_port = 52773\n"),
@@ -911,6 +911,10 @@ fn instance_address_lines(name: &str, t: &toml::Table) -> Vec<String> {
     v
 }
 
+/// String connection settings that loosen whenever a file sets them to a non-empty value, top
+/// level and per instance.
+const LOOSENING_STRING_KEYS: [&str; 3] = ["ssh_host", "service_username", "container"];
+
 /// The file's `mode` when it is anything but `operate`. `operate` is what turns the declared
 /// instances and their roles on, so any other value, written in a workspace file, would move an
 /// `operate` fleet to a workbench. The test is the one the role resolution makes: the exact
@@ -937,7 +941,7 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
             push(k.to_string(), loosens_when.to_string());
         }
     }
-    for k in ["ssh_host", "service_username"] {
+    for k in LOOSENING_STRING_KEYS {
         if let Some(v) = table.get(k).and_then(str_of).filter(|v| !v.is_empty()) {
             push(k.to_string(), q(&v));
         }
@@ -1008,7 +1012,7 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
                     push(key("role"), q("workbench"));
                 }
             }
-            for f in ["service_username", "ssh_host", "container"] {
+            for f in LOOSENING_STRING_KEYS {
                 if let Some(v) = i.get(f).and_then(str_of).filter(|v| !v.is_empty()) {
                     push(key(f), q(&v));
                 }
@@ -2097,6 +2101,7 @@ fn filtered_workspace_config(
             cfg.tls_verify = None;
         }
         cfg.ssh_host = None;
+        cfg.container = None;
     }
     Some(cfg)
 }
@@ -2140,14 +2145,14 @@ fn connection_loosening_items(
     out
 }
 
-/// `tls_verify = false`, `ssh_host` and `service_username`, top level and per instance, and an
-/// instance's `container`.
+/// `tls_verify = false`, `ssh_host`, `service_username` and `container`, top level and per
+/// instance.
 fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> {
     let mut v = Vec::new();
     if table.get("tls_verify").and_then(|x| x.as_bool()) == Some(false) {
         v.push(("tls_verify".to_string(), "tls_verify = false".to_string()));
     }
-    for k in ["ssh_host", "service_username"] {
+    for k in LOOSENING_STRING_KEYS {
         if let Some(s) = table.get(k).and_then(str_of).filter(|s| !s.is_empty()) {
             v.push((k.to_string(), format!("{k} = {}", q(&s))));
         }
@@ -2162,7 +2167,7 @@ fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> 
                 let k = format!("instance.{name}.tls_verify");
                 v.push((k.clone(), format!("{k} = false")));
             }
-            for f in ["ssh_host", "service_username", "container"] {
+            for f in LOOSENING_STRING_KEYS {
                 if let Some(s) = i.get(f).and_then(str_of).filter(|s| !s.is_empty()) {
                     let k = format!("instance.{name}.{f}");
                     v.push((k.clone(), format!("{k} = {}", q(&s))));

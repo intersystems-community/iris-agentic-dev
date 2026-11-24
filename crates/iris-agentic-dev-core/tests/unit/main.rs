@@ -171,6 +171,7 @@ mod test_probe_host_141;
 mod test_probe_server_offline;
 mod test_probe_session_171;
 mod test_probe_unreachable_141;
+mod test_project_container_172;
 mod test_read_mode_allowlist_141;
 mod test_read_only_strict_141;
 mod test_reclassify_141;

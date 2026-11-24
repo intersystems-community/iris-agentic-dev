@@ -31,8 +31,13 @@ fn test_load_parses_container_field() {
     let _env_guard = EnvGuard::clean();
     let dir = tempfile::TempDir::new().unwrap();
     write_toml(&dir, r#"container = "test-iris""#);
+    // The field parses; a project file's container is then set aside until the operator trusts the
+    // file (`test_project_container_172`), so the loaded config does not carry it.
+    let raw: iris_agentic_dev_core::iris::workspace_config::WorkspaceConfig =
+        toml::from_str(r#"container = "test-iris""#).unwrap();
+    assert_eq!(raw.container.as_deref(), Some("test-iris"));
     let cfg = load_workspace_config(Some(dir.path().to_str().unwrap())).unwrap();
-    assert_eq!(cfg.container.as_deref(), Some("test-iris"));
+    assert_eq!(cfg.container, None);
 }
 
 #[test]
@@ -51,7 +56,10 @@ password = "mypass"
 "#,
     );
     let cfg = load_workspace_config(Some(dir.path().to_str().unwrap())).unwrap();
-    assert_eq!(cfg.container.as_deref(), Some("all-iris"));
+    assert_eq!(
+        cfg.container, None,
+        "an untrusted project file's container is set aside"
+    );
     assert_eq!(cfg.namespace.as_deref(), Some("MYNS"));
     assert_eq!(cfg.host.as_deref(), Some("myhost"));
     assert_eq!(cfg.web_port, Some(9999));
@@ -585,12 +593,12 @@ fn test_load_falls_back_to_legacy_iris_dev_toml() {
     let dir = tempfile::tempdir().unwrap();
     // Only legacy file exists — not the new .iris-agentic-dev.toml
     let legacy = dir.path().join(".iris-dev.toml");
-    std::fs::write(&legacy, "container = \"legacy-iris\"\n").unwrap();
+    std::fs::write(&legacy, "namespace = \"legacy-iris\"\n").unwrap();
     let cfg = iris_agentic_dev_core::iris::workspace_config::load_workspace_config(Some(
         dir.path().to_str().unwrap(),
     ));
     assert!(cfg.is_some(), "should fall back to legacy .iris-dev.toml");
-    assert_eq!(cfg.unwrap().container.as_deref(), Some("legacy-iris"));
+    assert_eq!(cfg.unwrap().namespace.as_deref(), Some("legacy-iris"));
 }
 
 #[test]
@@ -600,19 +608,19 @@ fn test_workspace_root_prefers_new_over_legacy() {
     // Both files exist — new one should win
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
-        "container = \"new-iris\"\n",
+        "namespace = \"new-iris\"\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join(".iris-dev.toml"),
-        "container = \"old-iris\"\n",
+        "namespace = \"old-iris\"\n",
     )
     .unwrap();
     let cfg = iris_agentic_dev_core::iris::workspace_config::load_workspace_config(Some(
         dir.path().to_str().unwrap(),
     ));
     assert_eq!(
-        cfg.unwrap().container.as_deref(),
+        cfg.unwrap().namespace.as_deref(),
         Some("new-iris"),
         "new .iris-agentic-dev.toml should win over legacy"
     );
@@ -627,13 +635,13 @@ fn a_loader_holding_a_clean_guard_never_sees_a_neighbours_workspace_variable() {
     let other = tempfile::tempdir().unwrap();
     std::fs::write(
         other.path().join(".iris-agentic-dev.toml"),
-        "container = \"neighbour-iris\"\n",
+        "namespace = \"neighbour-iris\"\n",
     )
     .unwrap();
     let mine = tempfile::tempdir().unwrap();
     std::fs::write(
         mine.path().join(".iris-agentic-dev.toml"),
-        "container = \"my-iris\"\n",
+        "namespace = \"my-iris\"\n",
     )
     .unwrap();
 
@@ -651,7 +659,7 @@ fn a_loader_holding_a_clean_guard_never_sees_a_neighbours_workspace_variable() {
         let cfg = load_workspace_config(Some(mine.path().to_str().unwrap()))
             .expect("the file in the directory I passed");
         assert_eq!(
-            cfg.container.as_deref(),
+            cfg.namespace.as_deref(),
             Some("my-iris"),
             "round {round}: the neighbour's workspace variable reached this load"
         );
@@ -766,10 +774,10 @@ namespace = "LOANAPP"
     let path = dir.path().to_str().unwrap();
     let base = load_workspace_config(Some(path)).expect("base config loads");
     let fleet = load_fleet_config(Some(path)).expect("fleet config loads");
-    assert_eq!(
-        fleet.workspace.container, base.container,
-        "FleetConfig::workspace.container must match WorkspaceConfig"
-    );
+    // `FleetConfig::workspace` describes the file as written; the loaded `WorkspaceConfig` is what
+    // applies, and an untrusted project file's container does not.
+    assert_eq!(fleet.workspace.container.as_deref(), Some("loanapp-iris"));
+    assert_eq!(base.container, None);
     assert_eq!(
         fleet.workspace.namespace, base.namespace,
         "FleetConfig::workspace.namespace must match WorkspaceConfig"

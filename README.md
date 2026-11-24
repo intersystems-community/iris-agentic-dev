@@ -345,6 +345,9 @@ container = "myapp-iris"
 namespace = "MYAPP"
 ```
 
+A project file's `container` waits for `iris-agentic-dev trust` (run it in the project directory),
+or name the container in `IRIS_CONTAINER` or your home-directory file instead.
+
 ### Docker (enterprise image)
 
 Enterprise IRIS images (`intersystems/iris`, `intersystems/irishealth`) ship without a
