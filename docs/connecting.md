@@ -796,8 +796,9 @@ The compiler writes to the default routines database, so a namespace whose defau
 cannot compile the class iad generates (`ERROR #302`), however `IrisDevTmp` is mapped. A class in
 a mapped application package cannot be saved (`<PROTECT>`); a class in an unmapped package lands
 in the scratch database and can do no more than run as the account. `iris_coverage` `run` and
-`start` also need read-write access to the IRISSYS database's resource, because the line monitor's
-state is system-wide; without it they answer `COVERAGE_PRIVILEGE_DENIED`.
+`start`, and `iris_test` with `coverage`, also need read-write access to the IRISSYS database's
+resource, because the line monitor's state is system-wide; without it they answer
+`COVERAGE_PRIVILEGE_DENIED`. The monitor's report and stop run as the same account as its start.
 
 **Per-server accounts.** A server you name with `server=` uses its own account, never the
 environment's. Give it `service_username` in `servers.json` (or `iris_add_server`) or in an

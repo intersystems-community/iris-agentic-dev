@@ -629,17 +629,6 @@ impl IrisTools {
     /// server that is not connected and a read outside a pipeline scope are errors in the shape the
     /// handlers return.
     pub fn exec_context(&self) -> Result<exec::ExecContext, exec::ExecError> {
-        self.exec_context_as(true)
-    }
-
-    /// [`Self::exec_context`] that runs as the connection's own user whatever identity the call
-    /// resolved: for the code iad wrote itself within a call that also runs the agent's (the
-    /// monitor stop and report of `iris_test` with coverage).
-    pub fn primary_exec_context(&self) -> Result<exec::ExecContext, exec::ExecError> {
-        self.exec_context_as(false)
-    }
-
-    fn exec_context_as(&self, with_identity: bool) -> Result<exec::ExecContext, exec::ExecError> {
         let t = self
             .target()
             .map_err(|e| exec::ExecError::new(ERR_TARGET_NOT_RESOLVED, e.message.to_string()))?;
@@ -647,12 +636,7 @@ impl IrisTools {
         let conn = s.conn.clone().ok_or_else(|| {
             exec::ExecError::new("IRIS_UNREACHABLE", format!("{} is not connected.", s.key))
         })?;
-        let identity = if with_identity {
-            &s.identity
-        } else {
-            &ExecIdentity::Primary
-        };
-        let (conn, client, expected, source) = match identity {
+        let (conn, client, expected, source) = match &s.identity {
             ExecIdentity::Refused { code, reason } => {
                 return Err(exec::ExecError::new(code, reason.clone()));
             }

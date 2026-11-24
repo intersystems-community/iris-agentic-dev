@@ -4677,16 +4677,12 @@ impl IrisTools {
         // classes which never existed in a fresh iris session, causing false "no test classes"
         // errors; HTTP path with /verbose=1 is reliable and works with or without docker).
         let path_label = "http";
-        // The agent's tests run as the service account; the namespace check, the superclass probe
-        // and the monitor's report and stop are iad's own code and run as the connection's user.
+        // The agent's tests run as the service account, and so do the monitor's start, report and
+        // stop. On a docker leg a connection's "own user" is the container's OS user, and the
+        // monitor's state is system-wide, so a report or stop as that user would read and end a
+        // monitor the account could not touch. The namespace check and the superclass probe are
+        // read-only and go over the connection's own HTTP client.
         let cx = match self.exec_context() {
-            Ok(cx) => cx,
-            Err(e) => {
-                self.record_call("iris_test", false);
-                return exec_refused(e);
-            }
-        };
-        let primary = match self.primary_exec_context() {
             Ok(cx) => cx,
             Err(e) => {
                 self.record_call("iris_test", false);
@@ -5020,7 +5016,7 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            let cov = coverage::handle_iris_coverage(&primary, &report_params).await;
+            let cov = coverage::handle_iris_coverage(&cx, &report_params).await;
             // Stop the monitor now that data is collected.
             let stop_params = coverage::IrisCoverageParams {
                 mode: "stop".to_string(),
@@ -5033,7 +5029,7 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            let _ = coverage::handle_iris_coverage(&primary, &stop_params).await;
+            let _ = coverage::handle_iris_coverage(&cx, &stop_params).await;
             Some(cov)
         } else {
             None

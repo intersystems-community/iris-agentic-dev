@@ -44,6 +44,7 @@ mod test_compile_widen_141_live;
 mod test_content_skills_130_live;
 mod test_coverage_diag_141_live;
 mod test_coverage_dispatch_141_live;
+mod test_coverage_identity_172_live;
 mod test_coverage_live;
 mod test_creds_141_live;
 mod test_csp_password_172_live;
