@@ -285,3 +285,51 @@ async fn an_account_the_monitor_admits_gets_a_report_and_the_monitor_is_stopped(
         "the service account's stop did not stop the monitor"
     );
 }
+
+/// Round 5: another session's line monitor is running when `iris_test` asks for coverage. The start
+/// is refused (`MONITOR_IN_USE`), and the call leaves that monitor alone: it neither reports from it
+/// nor stops it.
+#[tokio::test]
+#[ignore = "live IRIS on iris-dev-iris"]
+async fn a_monitor_another_session_started_is_not_read_or_stopped_by_iris_test() {
+    let c = Container::live();
+    let acct = Account::create(&c, "iadT172Cov3", "Pw172Cov3x", RESTRICTED);
+    acct.grant(MONITOR);
+    let setup_tools = setup().await;
+    let _staged = Staged::new(&c);
+
+    let started = c.session(
+        "USER",
+        "Set sc=##class(%Monitor.System.LineByLine).Start($lb(\"IadCov172.Target.*\"),\"\",\"\") \
+         Write \"STARTED|\"_$System.Status.IsOK(sc),!",
+    );
+    let mut env = EnvGuard::clean();
+    env.set("IRIS_CONTAINER", &c.name);
+    env.set("IRIS_SERVICE_USERNAME", &acct.user);
+    env.set("IRIS_SERVICE_PASSWORD", "Pw172Cov3x");
+    let (tools, _dir) = docker_only_tools("").await;
+    let b = if started.contains("STARTED|1") {
+        iris_test_with_coverage(&tools).await
+    } else {
+        Value::Null
+    };
+    drop(env);
+
+    let still_running = running().await;
+    // Ends the monitor the test started, before anything is asserted.
+    teardown(&setup_tools).await;
+
+    assert!(
+        started.contains("STARTED|1"),
+        "the stand-in monitor did not start: {started}"
+    );
+    assert_eq!(b["passed"], 1, "the tests still run: {b}");
+    assert_eq!(
+        b["coverage"]["error_code"], "MONITOR_IN_USE",
+        "the call read the other session's monitor: {b}"
+    );
+    assert!(
+        still_running,
+        "iris_test stopped a monitor it did not start: {b}"
+    );
+}

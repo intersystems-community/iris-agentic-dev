@@ -716,6 +716,13 @@ iris_test(pattern="MyApp.Tests")
 iris_test(pattern="MyApp.Tests", coverage=true, coverage_target_pct=80)
 ```
 
+With `coverage=true`, `iris_test` starts the line monitor, runs the tests, reads the report and
+stops the monitor, all as the service account (`iris_coverage` is the standalone tool, with the
+same rules). The monitor is system-wide and needs read and write access to the IRISSYS database. If the start is refused, the
+tests still run and the `coverage` field of the response holds the error: `COVERAGE_PRIVILEGE_DENIED`
+for an account without that access, or `MONITOR_IN_USE` when another session's monitor is running.
+In that case `iris_test` neither reads nor stops that monitor.
+
 `iris_test` makes no directory on the IRIS host. It used to create `/tmp/httest/<pattern>/` for a
 pattern with a separator; any local user on that host could write there, and the pattern was
 spliced in without a `..` check. `iris_coverage` takes `test_path` through the same rule.

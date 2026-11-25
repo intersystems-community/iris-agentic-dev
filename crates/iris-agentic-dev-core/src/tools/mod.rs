@@ -4740,6 +4740,7 @@ impl IrisTools {
 
         // coverage=true: start the monitor before the test run so it instruments execution.
         // We start here (before run_output), then report+stop after parsing test results.
+        let mut coverage_start_failed: Option<serde_json::Value> = None;
         if p.coverage == Some(true) {
             let pkg = p
                 .pattern
@@ -4761,9 +4762,13 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            // Ignore start errors — if monitor fails, coverage will return zeros/error
-            // but the test run itself should still proceed.
-            let _ = coverage::handle_iris_coverage(&cx, &start_params).await;
+            // A start that fails does not stop the test run. The failure is the `coverage` field
+            // of the response, and the monitor is left alone: it may be another session's, and a
+            // report or a stop would read it and end it.
+            let started = coverage::handle_iris_coverage(&cx, &start_params).await;
+            if started["started"] != serde_json::json!(true) {
+                coverage_start_failed = Some(started);
+            }
         }
 
         // Try HTTP (execute_via_generator) first. Fall back to docker exec if:
@@ -4995,7 +5000,9 @@ impl IrisTools {
 
         // coverage=true: report from the monitor that was started before the test run.
         // The start happened above (before run_output); now collect and stop.
-        let coverage_result = if p.coverage == Some(true) {
+        let coverage_result = if let Some(failed) = coverage_start_failed {
+            Some(failed)
+        } else if p.coverage == Some(true) {
             let pkg = p
                 .pattern
                 .rsplit_once('.')
