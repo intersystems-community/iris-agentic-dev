@@ -314,10 +314,14 @@ fn regex(slot: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 /// never closes is read to the end of the document. Over-reading is the safe side.
 fn udl_storage_regions(content: &str) -> Vec<&str> {
     static HEADER: OnceLock<Regex> = OnceLock::new();
-    // Comments (`//`, `///`, `/* */`) may sit between the name and the brace.
+    // Comments (`//`, `///`, `/* */`) may sit between the name and the brace. The keyword is
+    // found anywhere, not only at the start of a line: IRIS compiles a class written on one line,
+    // and one with `Storage` after another member on the same line, or a newline between the keyword and
+    // its name, so a line anchor and a spaces-only gap hid the whole block from this reader (measured on `iris-dev-iris`, 2026.2). A word like `storage` in a
+    // comment or a string reads a block that is not one, which is the safe side.
     let header = regex(
         &HEADER,
-        r"(?im)^[ \t]*storage[ \t]+[^\s{]+[^\r\n{]*(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*\{",
+        r"(?i)\bstorage\s+[^\s{]+[^\r\n{]*(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*\{",
     );
     header
         .find_iter(content)
