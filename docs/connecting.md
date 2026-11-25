@@ -827,7 +827,11 @@ no docker-only compile.
 
 A server that shares the default connection's address (an alias of it) takes the operator's
 `IRIS_SERVICE_USERNAME`. The `service_username` saved in its `servers.json` entry, which
-`iris_add_server` writes, does not choose the account. `container` in an entry must be a docker
+`iris_add_server` writes, does not choose the account. It also runs in the default connection's
+container, over the default's endpoint, and in the default's TLS and SSH settings, whatever the
+entry names for those: the entry is the default instance under another name, and a container or
+account the operator approved for a server is approved for that server's own address. To run in a
+different container, give it an address of its own. `container` in an entry must be a docker
 container name (letters, digits, `_ . -`, starting with a letter or digit); `iris_add_server`
 refuses anything else with `INVALID_CONTAINER`.
 

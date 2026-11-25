@@ -385,6 +385,29 @@ pub fn as_named_member(conn: Arc<IrisConnection>, member: bool) -> Arc<IrisConne
     Arc::new(owned)
 }
 
+/// A server entry at the default connection's address, as a call runs it: the default's endpoint,
+/// TLS setting and SSH host, and no container of its own.
+///
+/// An alias is the default instance under another name, so it takes the default's account
+/// ([`decide_identity`]) and runs in the default's container only. An entry's own `container` was
+/// approved for its own account (`approved_container`), and an agent can re-save the entry at the
+/// default's address, so honouring it here would run code in that container as an account nobody
+/// approved for it. The service account's credentials go to the default's endpoint, never to an
+/// address the entry chose (`same_instance` counts every loopback spelling and port as one).
+pub fn as_alias_of_default(
+    conn: Arc<IrisConnection>,
+    default: &IrisConnection,
+) -> Arc<IrisConnection> {
+    let mut owned = (*conn).clone();
+    owned.base_url = default.base_url.clone();
+    owned.tls = default.tls;
+    owned.ssh_host = default.ssh_host.clone();
+    owned.member.container = None;
+    owned.member.service_username = None;
+    owned.member.service_password = None;
+    Arc::new(owned)
+}
+
 /// The role and `[instance.*]` key of a connection (R1 D5).
 ///
 /// In operate mode the connection is matched against the declared instances by container name or
@@ -686,13 +709,14 @@ impl IrisTools {
             .names()
             .into_iter()
             .filter_map(|name| {
-                let c = pool.peek(Some(name)).ok()?;
+                let mut c = pool.peek(Some(name)).ok()?;
                 let target = if name == "_env" {
                     IdentityTarget::EnvMember
-                } else if default
+                } else if let Some(d) = default
                     .as_deref()
-                    .is_some_and(|d| same_instance(&d.base_url, &c.base_url))
+                    .filter(|d| same_instance(&d.base_url, &c.base_url))
                 {
+                    c = as_alias_of_default(c, d);
                     IdentityTarget::AliasOfDefault
                 } else {
                     IdentityTarget::Member
@@ -1600,7 +1624,10 @@ impl IrisTools {
         } else {
             IdentityTarget::Member
         };
-        let conn = as_named_member(conn, matches!(id_target, IdentityTarget::Member));
+        let conn = match &alias_of_default {
+            Some(d) => as_alias_of_default(conn, d),
+            None => as_named_member(conn, matches!(id_target, IdentityTarget::Member)),
+        };
         let identity = self.identity_for(&conn, name, id_target, wants_service);
         let route = exec::route_for_connection(
             &conn,

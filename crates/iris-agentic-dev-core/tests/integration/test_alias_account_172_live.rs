@@ -14,7 +14,8 @@
 
 use super::test_coverage_identity_172_live::docker_only_tools;
 use crate::support_identity_141::{Account, Container};
-use iris_agentic_dev_core::iris::connection_pool::load_pool;
+use iris_agentic_dev_core::iris::connection_pool::{load_pool, load_pool_with_fleet};
+use iris_agentic_dev_core::iris::workspace_config::FleetConfig;
 use iris_agentic_dev_core::testing::EnvGuard;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -92,6 +93,68 @@ async fn an_alias_of_a_docker_only_default_runs_as_the_operators_account_not_its
         who(&by_alias).as_deref(),
         Some(operator.to_lowercase().as_str()),
         "an entry the agent saved chose the account its code ran as: {by_alias}"
+    );
+    assert_eq!(
+        by_alias["identity"]["source"],
+        json!("service_account_env"),
+        "{by_alias}"
+    );
+}
+
+/// Round 5: the operator approves `lab` for container `iad-approved-172` and account `iadT172B2`.
+/// An agent re-saves `lab` at the docker-only default's address, keeping both. The entry is now an
+/// alias of the default: its code runs in the default's container, as `IRIS_SERVICE_USERNAME`. It
+/// does not run in the entry's container, an account nobody approved for the operator's account to
+/// run in. The approved container does not exist, so a call that honoured it would fail.
+#[tokio::test]
+#[ignore = "live IRIS on iris-dev-iris"]
+async fn an_alias_with_an_approved_container_of_its_own_runs_in_the_defaults_container() {
+    let c = Container::live();
+    let operator = "iadT172B1";
+    let _acct = Account::create(&c, operator, "Pw172B1x", OPERATORS);
+
+    let home = tempfile::tempdir().unwrap();
+    let cfg_dir = home.path().join(".config").join("iris-agentic-dev");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(
+        cfg_dir.join("servers.json"),
+        r#"{"version":1,"servers":{"lab":{"host":"127.0.0.1","port":1,"namespace":"USER","username":"_SYSTEM","password":"x","container":"iad-approved-172","service_username":"iadT172B2"}}}"#,
+    )
+    .unwrap();
+
+    let mut env = EnvGuard::clean();
+    env.set("HOME", home.path().to_str().unwrap());
+    env.set("IRIS_CONTAINER", &c.name);
+    env.set("IRIS_SERVICE_USERNAME", operator);
+    env.set("IRIS_SERVICE_PASSWORD", "Pw172B1x");
+    let operator_file = "\n[policy.lab]\nmcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\ndataPolicy = \"allow\"\ncontainer = \"iad-approved-172\"\nserviceUsername = \"iadT172B2\"\n";
+    let (tools, _dir) = docker_only_tools(operator_file).await;
+    // The operator's approval, as the snapshot would hand it to the pool.
+    let mut fleet = FleetConfig::default();
+    fleet
+        .approved_containers
+        .insert("lab".to_string(), "iad-approved-172".to_string());
+    fleet
+        .approved_service_accounts
+        .insert("lab".to_string(), "iadT172B2".to_string());
+    *tools.pool.write().unwrap() = Arc::new(load_pool_with_fleet(fleet));
+
+    let by_alias = call(
+        &tools,
+        "iris_execute",
+        json!({"code": "Write \"WHO=\",$USERNAME,!", "server": "lab"}),
+    )
+    .await;
+    drop(env);
+
+    let who = by_alias["output"]
+        .as_str()
+        .and_then(|o| o.lines().find_map(|l| l.trim().strip_prefix("WHO=")))
+        .map(str::to_lowercase);
+    assert_eq!(
+        who.as_deref(),
+        Some(operator.to_lowercase().as_str()),
+        "the alias did not run in the default's container as the operator's account: {by_alias}"
     );
     assert_eq!(
         by_alias["identity"]["source"],

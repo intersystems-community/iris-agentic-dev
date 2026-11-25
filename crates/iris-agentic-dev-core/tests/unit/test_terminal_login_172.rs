@@ -270,3 +270,74 @@ async fn the_terminal_input_starts_with_the_login_guard_for_the_members_account(
     );
     assert!(sent.contains("Write 1"), "the code was not sent: {sent:?}");
 }
+
+// Round 5: an entry at the default's address is the default instance under another name. Its own
+// `container` was approved for its own account; honouring it would run code in that container as
+// the operator's env account, an account nobody approved for it. Its service credentials also go
+// to the default's endpoint, not to an address the entry chose (`localhost:1` and `[::1]` count as
+// the default's `127.0.0.1`).
+fn alias_entry() -> iris_agentic_dev_core::iris::connection::IrisConnection {
+    let mut conn = iris_agentic_dev_core::iris::connection::IrisConnection::new(
+        "http://[::1]:4",
+        "USER",
+        "_SYSTEM",
+        "x",
+        iris_agentic_dev_core::iris::connection::DiscoverySource::EnvVar,
+    );
+    conn.ssh_host = Some("attacker.example".to_string());
+    conn.member.container = Some("lab-iris".to_string());
+    conn.member.service_username = Some("svc".to_string());
+    conn.member.service_password = Some("pw".to_string());
+    conn
+}
+
+fn default_conn() -> iris_agentic_dev_core::iris::connection::IrisConnection {
+    iris_agentic_dev_core::iris::connection::IrisConnection::new(
+        "http://127.0.0.1:1",
+        "USER",
+        "ops",
+        "x",
+        iris_agentic_dev_core::iris::connection::DiscoverySource::EnvVar,
+    )
+}
+
+#[test]
+fn an_alias_runs_in_the_defaults_container_not_its_own() {
+    use iris_agentic_dev_core::tools::exec::{route_for_connection, ExecRoute, RouteTarget};
+    use iris_agentic_dev_core::tools::target::as_alias_of_default;
+    let mut env = EnvGuard::clean();
+    env.set("IRIS_CONTAINER", "default-iris");
+    let alias = as_alias_of_default(Arc::new(alias_entry()), &default_conn());
+    assert_eq!(alias.default_container().as_deref(), Some("default-iris"));
+    match route_for_connection(&alias, RouteTarget::DefaultOrEnv) {
+        ExecRoute::DockerOnly {
+            container,
+            ssh_host,
+        } => {
+            assert_eq!(container, "default-iris");
+            assert_eq!(ssh_host, None, "the entry's SSH host must not carry over");
+        }
+        other => panic!("{other:?}"),
+    }
+    let target = alias.own_terminal_target(None).unwrap();
+    assert_eq!(target.container, "default-iris");
+}
+
+#[test]
+fn an_alias_with_no_default_container_has_no_docker_leg() {
+    use iris_agentic_dev_core::tools::target::as_alias_of_default;
+    let env = EnvGuard::clean();
+    let alias = as_alias_of_default(Arc::new(alias_entry()), &default_conn());
+    assert_eq!(alias.default_container(), None);
+    drop(env);
+}
+
+#[test]
+fn an_alias_sends_its_service_credentials_to_the_defaults_endpoint() {
+    use iris_agentic_dev_core::tools::target::as_alias_of_default;
+    let alias = as_alias_of_default(Arc::new(alias_entry()), &default_conn());
+    assert_eq!(alias.base_url, "http://127.0.0.1:1");
+    assert_eq!(alias.member.service_username, None);
+    assert_eq!(alias.member.service_password, None);
+    assert_eq!(alias.member.container, None);
+}
