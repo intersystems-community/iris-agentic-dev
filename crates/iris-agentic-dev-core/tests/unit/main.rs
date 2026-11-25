@@ -186,6 +186,7 @@ mod test_request_watch_171;
 mod test_resolve_identity_141;
 mod test_role_gate;
 mod test_role_gate_handlers;
+mod test_role_untrusted_instance_172;
 mod test_rule_class_parse;
 mod test_sa_schema_131;
 mod test_schema_tasks;

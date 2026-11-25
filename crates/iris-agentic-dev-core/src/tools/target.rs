@@ -444,35 +444,68 @@ pub fn resolve_role(
     //           instances that omit namespace in their config.
     // This prevents a subject-role entry on the same host from shadowing a workbench-role entry
     // that also declares the active namespace.
-    for pass in 0..2u8 {
-        for (name, inst) in &fleet.instance {
-            let host_matches = if let Some(ref ic) = inst.container {
-                active_container.as_deref() == Some(ic.as_str())
-            } else {
-                inst.host
+    // Two-pass match over one group of instances, in a fixed order (by name): the instances are a
+    // hash map, so the first match used to change from one process to the next.
+    let classify = |group: &[(&String, &crate::iris::workspace_config::InstanceConfig)]| {
+        for pass in 0..2u8 {
+            for (name, inst) in group {
+                let host_matches = if let Some(ref ic) = inst.container {
+                    active_container.as_deref() == Some(ic.as_str())
+                } else {
+                    inst.host
+                        .as_deref()
+                        .map(|h| iris.base_url.contains(&format!("://{h}:")))
+                        .unwrap_or(false)
+                };
+                if !host_matches {
+                    continue;
+                }
+                let ns_matches = inst
+                    .namespace
                     .as_deref()
-                    .map(|h| iris.base_url.contains(&format!("://{h}:")))
-                    .unwrap_or(false)
-            };
-            if !host_matches {
-                continue;
-            }
-            let ns_matches = inst
-                .namespace
-                .as_deref()
-                .map(|ns| ns.to_uppercase() == active_ns)
-                .unwrap_or(false);
-            let matches = if pass == 0 {
-                ns_matches && inst.namespace.is_some()
-            } else {
-                true
-            };
-            if matches {
-                return (inst.role, name.clone());
+                    .map(|ns| ns.to_uppercase() == active_ns)
+                    .unwrap_or(false);
+                if pass == 1 || ns_matches {
+                    return Some((inst.role, (*name).clone()));
+                }
             }
         }
-    }
-    (ConnectionRole::Workbench, String::new())
+        None
+    };
+    let mut operator: Vec<_> = fleet
+        .instance
+        .iter()
+        .filter(|(n, _)| fleet.operator_instances.contains(*n))
+        .collect();
+    let mut project: Vec<_> = fleet
+        .instance
+        .iter()
+        .filter(|(n, _)| !fleet.operator_instances.contains(*n))
+        .collect();
+    operator.sort_by_key(|(n, _)| (*n).clone());
+    project.sort_by_key(|(n, _)| (*n).clone());
+
+    let found = if snap.trust().is_trusted() {
+        operator.extend(project);
+        classify(&operator)
+    } else {
+        // A project file the operator has not trusted. Its instance block has the default role,
+        // `workbench`, so one at the operator's host with a namespace used to outrank the
+        // operator's own `subject` entry (which has none) and open the role gate, with nothing
+        // set aside, because it names no role. An instance the operator declared decides; the
+        // project's can only tighten it (`subject`). Where the operator names nothing for this
+        // server, the project's own classification stands.
+        match (classify(&operator), classify(&project)) {
+            (Some(o), Some(p))
+                if p.0 == ConnectionRole::Subject && o.0 != ConnectionRole::Subject =>
+            {
+                Some(p)
+            }
+            (Some(o), _) => Some(o),
+            (None, p) => p,
+        }
+    };
+    found.unwrap_or((ConnectionRole::Workbench, String::new()))
 }
 
 /// The write gates of a pool member that is the default connection under another name.
