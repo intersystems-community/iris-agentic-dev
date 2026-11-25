@@ -1557,10 +1557,26 @@ impl ConfigSnapshot {
                         if inst.tls_verify == Some(false) {
                             inst.tls_verify = None;
                         }
-                        inst.service_username = None;
-                        inst.service_password = None;
-                        if inst.container.as_deref().is_some_and(|c| !c.is_empty()) {
-                            fleet.untrusted_containers.insert(name.clone());
+                        // One arm per `LOOSENING_STRING_KEYS` entry: a key added to the list and
+                        // not handled here panics the first test that loads an untrusted
+                        // instance, instead of leaking quietly.
+                        for k in LOOSENING_STRING_KEYS {
+                            match k {
+                                "service_username" => {
+                                    inst.service_username = None;
+                                    inst.service_password = None;
+                                }
+                                "container" => {
+                                    if inst.container.as_deref().is_some_and(|c| !c.is_empty()) {
+                                        fleet.untrusted_containers.insert(name.clone());
+                                    }
+                                }
+                                // Not a field of `[instance.<name>]`.
+                                "ssh_host" => {}
+                                other => unreachable!(
+                                    "loosening key {other} has no rule for an untrusted instance"
+                                ),
+                            }
                         }
                     }
                     fleet.instance.insert(name.clone(), inst);
