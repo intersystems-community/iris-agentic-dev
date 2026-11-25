@@ -182,6 +182,9 @@ fn the_nine_tools_need_the_service_account_and_reads_do_not() {
         ("iris_test", json!({})),
         ("iris_coverage", json!({"mode": "run"})),
         ("iris_coverage", json!({"mode": "start"})),
+        ("iris_coverage", json!({"mode": "stop"})),
+        ("iris_coverage", json!({"mode": "report"})),
+        ("iris_coverage", json!({"mode": "check"})),
         ("iris_ws_open", json!({})),
         ("iris_ws_exec", json!({})),
     ];
@@ -192,9 +195,6 @@ fn the_nine_tools_need_the_service_account_and_reads_do_not() {
         ("iris_query", json!({})),
         ("iris_query", json!({"mode": "read"})),
         ("iris_global", json!({"action": "get"})),
-        ("iris_coverage", json!({"mode": "report"})),
-        ("iris_coverage", json!({"mode": "stop"})),
-        ("iris_coverage", json!({"mode": "check"})),
         ("iris_doc", json!({})),
         ("iris_compile", json!({})),
     ];

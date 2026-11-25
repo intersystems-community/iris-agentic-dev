@@ -333,3 +333,58 @@ async fn a_monitor_another_session_started_is_not_read_or_stopped_by_iris_test()
         "iris_test stopped a monitor it did not start: {b}"
     );
 }
+
+/// Round 6 (adversarial review): `iris_coverage` stop, report and check resolved as the primary,
+/// which on a docker-only default is the container's OS user, so a call from a restricted service
+/// account's session ended another session's monitor. They now run as the service account, and
+/// the monitor's own privilege check refuses an account without access to IRISSYS.
+#[tokio::test]
+#[ignore = "live IRIS on iris-dev-iris"]
+async fn iris_coverage_stop_runs_as_the_service_account_and_cannot_end_anothers_monitor() {
+    let c = Container::live();
+    let acct = Account::create(&c, "iadT172Cov4", "Pw172Cov4x", RESTRICTED);
+    let setup_tools = setup().await;
+
+    let started = c.session(
+        "USER",
+        "Set sc=##class(%Monitor.System.LineByLine).Start($lb(\"IadCov172.Target.*\"),\"\",\"\") \
+         Write \"STARTED|\"_$System.Status.IsOK(sc),!",
+    );
+    let mut env = EnvGuard::clean();
+    env.set("IRIS_CONTAINER", &c.name);
+    env.set("IRIS_SERVICE_USERNAME", &acct.user);
+    env.set("IRIS_SERVICE_PASSWORD", "Pw172Cov4x");
+    let (tools, _dir) = docker_only_tools("").await;
+    let mut answers = Vec::new();
+    if started.contains("STARTED|1") {
+        for mode in ["stop", "report", "check"] {
+            let r = tools
+                .call_gated("iris_coverage", json!({"mode": mode, "namespace": "USER"}))
+                .await
+                .expect("iris_coverage answers");
+            answers.push((mode, body(&r)));
+        }
+    }
+    drop(env);
+
+    let still_running = running().await;
+    teardown(&setup_tools).await;
+
+    assert!(
+        started.contains("STARTED|1"),
+        "the stand-in monitor did not start: {started}"
+    );
+    let stop = &answers[0].1;
+    assert_ne!(stop["success"], json!(true), "stop went through: {stop}");
+    assert!(
+        still_running,
+        "the account without IRISSYS ended another session's monitor: {answers:?}"
+    );
+    for (mode, b) in &answers {
+        assert_ne!(
+            b["identity"]["user"].as_str().map(str::to_lowercase),
+            Some("irisowner".to_string()),
+            "{mode} ran as the container's OS user: {b}"
+        );
+    }
+}

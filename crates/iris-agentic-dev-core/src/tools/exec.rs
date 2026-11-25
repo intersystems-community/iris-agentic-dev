@@ -61,7 +61,7 @@ fn arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
 /// Does this call run the agent's code, so that it must run as the service account?
 ///
 /// `iris_query` does when it writes or forces; `iris_global` when it sets or kills;
-/// `iris_coverage` when it starts or runs the agent's test path. Both spellings of the action
+/// `iris_coverage` in every mode. Both spellings of the action
 /// argument are read.
 pub fn needs_service_account(tool: &str, args: &Value) -> bool {
     let action = arg(args, &["action", "mode"]).map(str::to_ascii_lowercase);
@@ -77,7 +77,10 @@ pub fn needs_service_account(tool: &str, args: &Value) -> bool {
             action == "write" || args.get("force").and_then(Value::as_bool) == Some(true)
         }
         "iris_global" => matches!(action, "set" | "kill"),
-        "iris_coverage" => matches!(action, "run" | "start"),
+        // Every mode reaches the line monitor, which is system-wide: a stop or a report from the
+        // container's OS user would end or read another session's monitor as an account nobody
+        // chose.
+        "iris_coverage" => matches!(action, "run" | "start" | "stop" | "report" | "check"),
         _ => false,
     }
 }

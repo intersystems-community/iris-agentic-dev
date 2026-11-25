@@ -731,7 +731,8 @@ spliced in without a `..` check. `iris_coverage` takes `test_path` through the s
 
 ### `iris_coverage`
 
-Standalone line coverage via `%Monitor.System.LineByLine`.
+Standalone line coverage via `%Monitor.System.LineByLine`. Every mode runs as the service account when
+one is configured, so an account without access to the monitor cannot stop or read another session's.
 
 | Parameter        | Type     | Default  | Notes                                                                                       |
 | ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------- |
