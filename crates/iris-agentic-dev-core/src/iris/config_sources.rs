@@ -2092,16 +2092,22 @@ fn filtered_workspace_config(
     trust: &TrustState,
     is_operator: bool,
 ) -> Option<WorkspaceConfig> {
-    let mut cfg: WorkspaceConfig = toml::Value::Table(f.table.clone()).try_into().ok()?;
+    // An untrusted file's loosening string settings are removed from the table before anything
+    // reads it, by the one list that also decides what needs trust: a key added there cannot be
+    // forgotten here.
+    let mut table = f.table.clone();
+    let untrusted = !is_operator && !trust.is_trusted();
+    if untrusted {
+        for k in LOOSENING_STRING_KEYS {
+            table.remove(k);
+        }
+    }
+    let mut cfg: WorkspaceConfig = toml::Value::Table(table).try_into().ok()?;
     // The gates travel as `DeclaredGates`, resolved with trust; the config never carries them on.
     cfg.write_tools_enabled = None;
     cfg.destructive_tools_enabled = None;
-    if !is_operator && !trust.is_trusted() {
-        if cfg.tls_verify == Some(false) {
-            cfg.tls_verify = None;
-        }
-        cfg.ssh_host = None;
-        cfg.container = None;
+    if untrusted && cfg.tls_verify == Some(false) {
+        cfg.tls_verify = None;
     }
     Some(cfg)
 }

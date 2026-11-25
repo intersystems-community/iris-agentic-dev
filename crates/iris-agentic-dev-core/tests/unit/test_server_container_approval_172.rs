@@ -539,3 +539,39 @@ fn a_container_name_that_docker_would_read_as_an_option_is_never_used_even_if_ap
     );
     assert_eq!(member_container(&pool, "lab"), None);
 }
+
+// Round 4: the snapshot's own list of operator instances reaches the pool. The two tests above
+// fill `operator_instances` by hand and the snapshot test checks the list alone, so only this one
+// fails when the snapshot stops filling it.
+#[test]
+fn a_snapshot_from_files_keeps_a_servers_json_entry_off_the_operators_instance_name() {
+    use iris_agentic_dev_core::iris::config_sources::{
+        ConfigSnapshot, LoadInputs, CONFIG_FILE_NAME,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(tmp.path()).unwrap().join("home");
+    let proj = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(
+        home.join(CONFIG_FILE_NAME),
+        "mode = \"operate\"\n[instance.prod]\nhost = \"10.0.0.5\"\nweb_port = 52773\n",
+    )
+    .unwrap();
+    let snap = ConfigSnapshot::load(&LoadInputs {
+        cwd: proj,
+        home: Some(home),
+        ..Default::default()
+    });
+    let pool = load_pool_from_fleet(
+        servers_with("prod", Some("iris-dev-iris"), Some("svc")),
+        vec![],
+        snap.fleet.clone(),
+    );
+    let member = pool.get(Some("prod")).unwrap();
+    assert!(
+        member.base_url.contains("10.0.0.5"),
+        "the operator's instance must own the name, got {}",
+        member.base_url
+    );
+}
