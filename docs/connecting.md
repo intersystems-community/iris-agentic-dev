@@ -669,13 +669,22 @@ iris-agentic-dev resolves the IRIS connection in this order, and the first match
 8. VS Code `settings.json` (`objectscript.conn`)
 9. VS Code Server Manager (`intersystems.servers` plus the OS keychain credential)
 
-A workspace `.iris-agentic-dev.toml` comes with the repository, so the host it names is the
-repository's choice. When the file names a host but no `username`/`password`, iad sends your
-`IRIS_USERNAME`/`IRIS_PASSWORD` only if that host is this machine (`localhost`, `127.0.0.1`, `::1`)
-or the server `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name: the same
-scheme, host, port and prefix, not just the same host. Otherwise it sends the defaults, and
-`check_config` reports `credentials_withheld` (and a `credential_withheld` item in `set_aside`)
-with what to do: put the credentials in the file, or point `IRIS_HOST` at that server.
+A workspace `.iris-agentic-dev.toml` (or a `--config` file) comes with the repository, so the host
+it names is the repository's choice. When the file names a host but no `username`/`password`, iad
+sends your `IRIS_USERNAME`/`IRIS_PASSWORD` and `IRIS_SERVICE_USERNAME`/`IRIS_SERVICE_PASSWORD` only to:
+
+- the server `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name: the same scheme,
+  host, port and prefix, not just the same host; or
+- a loopback address (`localhost`, `127.0.0.1`, `::1`) that you wrote in `~/.iris-agentic-dev.toml`
+  yourself, or that you approved with `iris-agentic-dev trust` for that file. `trust` records the
+  address and port, so a file that later moves to another port needs approving again.
+
+A loopback address is not safe by itself: any process on your machine can listen on any port
+there, and a repository can name the port. Otherwise iad sends the defaults, and `check_config`
+reports `credentials_withheld` (and a `credential_withheld` item in `set_aside`) with what to do:
+put the credentials in the file, point `IRIS_HOST` at that server, or run
+`iris-agentic-dev trust` for the file. Since 1.7.2 this also holds when the file names
+`localhost:<port>` and `IRIS_HOST` is unset or names another port.
 
 ### What discovery sends
 
@@ -688,8 +697,11 @@ server sends one. The first listener that identifies itself gets one credentiale
 others are listed in `check_config` under `discovery.skipped`, with the port and the reason.
 
 This is a fingerprint, not authentication: a hostile process on the same machine can imitate
-IRIS on purpose. On a shared host, name your server (`IRIS_HOST`, `--host`, or `IRIS_CONTAINER`
-in your launch settings) instead of relying on discovery. An instance that blocks all three
+IRIS on purpose. So since 1.7.2 the localhost scan sends your `IRIS_USERNAME`/`IRIS_PASSWORD` only
+to the port `IRIS_WEB_PORT` names. At any other port it connects with the defaults IRIS ships
+(`_SYSTEM`/`SYS`), and `discovery.skipped` says which variables it held back. If you rely on the
+scan with your own account, set `IRIS_WEB_PORT`. On a shared host, name your server (`IRIS_HOST`,
+`--host`, or `IRIS_CONTAINER` in your launch settings) instead of relying on discovery. An instance that blocks all three
 signs is no longer found automatically; set `IRIS_HOST`.
 
 A `.vscode/settings.json` named server (`objectscript.conn.server`) gets a Server Manager

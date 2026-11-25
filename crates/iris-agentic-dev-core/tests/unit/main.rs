@@ -139,6 +139,7 @@ mod test_live_client_jar_guard;
 mod test_live_reload;
 mod test_llm_usage;
 mod test_lockfile_sync;
+mod test_loopback_credentials_172;
 mod test_low_items_141;
 mod test_macro_130;
 mod test_mcp_peer_identity;

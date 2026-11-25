@@ -573,15 +573,20 @@ pub fn checked_scheme(raw: &str) -> Option<String> {
     crate::iris::endpoint::parse_scheme(raw).map(|s| s.as_str().to_string())
 }
 
-/// May the operator's `IRIS_USERNAME`/`IRIS_PASSWORD` go to `endpoint`, which a workspace file
-/// named? Only when it is this machine or the server launch settings already name: the same scheme,
-/// host, port and prefix, not just the same host. A file naming the operator's `https` server with
-/// `scheme = "http"` would otherwise get the password in cleartext.
+/// May the operator's environment credentials (`IRIS_USERNAME`/`IRIS_PASSWORD` and
+/// `IRIS_SERVICE_USERNAME`/`IRIS_SERVICE_PASSWORD`) go to `endpoint`, which a workspace file named?
+/// Only to the server the launch settings already name: the same scheme, host, port and prefix, not
+/// just the same host (a file naming the operator's `https` server with `scheme = "http"` would
+/// otherwise get the password in cleartext). A loopback address is not enough by itself: an ordinary
+/// process on the workstation can listen on any port there. It goes through when `trusted` says the
+/// operator wrote the file or ran `trust` for it, which records the address. `trusted` unlocks
+/// loopback and nothing else.
 pub fn env_credentials_may_go_to(
     endpoint: &crate::iris::endpoint::Endpoint,
     launch: Option<&crate::iris::endpoint::Endpoint>,
+    trusted: bool,
 ) -> bool {
-    endpoint.is_loopback() || launch.is_some_and(|l| l.same_server(endpoint))
+    (trusted && endpoint.is_loopback()) || launch.is_some_and(|l| l.same_server(endpoint))
 }
 
 /// The connection and gate declaration a snapshot gives the caller: the explicit connection if
@@ -605,7 +610,7 @@ pub fn apply_snapshot(
             // Tool-list settings apply even when a connection is already established; an explicit
             // connection wins for connectivity.
             let conn_from_cfg = if snap.file_chooses_connection() {
-                workspace_config_to_connection(cfg, namespace)
+                workspace_config_to_connection_as(cfg, namespace, snap.connection_file_trusted())
             } else {
                 export_tool_lists(cfg);
                 None
@@ -868,15 +873,17 @@ pub fn export_tool_lists(cfg: &WorkspaceConfig) {
 }
 
 /// The environment credentials the operator set that must not go to `host`, which a file named:
-/// a variable the file does not override, when `endpoint` is neither this machine nor the server
-/// launch settings name. `is_set` says which of the credential variables the operator set.
+/// a variable the file does not override, when `endpoint` is not the server launch settings name
+/// (and, for a loopback address, the file is neither the operator's nor trusted). `is_set` says
+/// which of the credential variables the operator set.
 pub fn withheld_env_credentials(
     cfg: &WorkspaceConfig,
     endpoint: &crate::iris::endpoint::Endpoint,
     launch: Option<&crate::iris::endpoint::Endpoint>,
+    trusted: bool,
     is_set: &dyn Fn(&str) -> bool,
 ) -> Vec<&'static str> {
-    if env_credentials_may_go_to(endpoint, launch) {
+    if env_credentials_may_go_to(endpoint, launch, trusted) {
         return Vec::new();
     }
     [
@@ -898,9 +905,10 @@ pub fn credentials_withheld_note(
 ) -> String {
     format!(
         "{} not sent to {endpoint}: .iris-agentic-dev.toml names that server, and the \
-         environment's credentials go only to this machine or to the server IRIS_HOST, \
-         IRIS_SCHEME, IRIS_WEB_PORT and IRIS_WEB_PREFIX name. Put username and password in \
-         the file, or point IRIS_HOST at {endpoint}.",
+         environment's credentials go only to the server IRIS_HOST, IRIS_SCHEME, \
+         IRIS_WEB_PORT and IRIS_WEB_PREFIX name, or to a file the operator wrote or ran \
+         `iris-agentic-dev trust` for. Put username and password in the file, point \
+         IRIS_HOST at {endpoint}, or run `iris-agentic-dev trust` for the file.",
         withheld.join(" and ")
     )
 }
@@ -959,6 +967,17 @@ pub fn workspace_config_to_connection(
     cfg: &WorkspaceConfig,
     namespace_default: &str,
 ) -> Option<IrisConnection> {
+    workspace_config_to_connection_as(cfg, namespace_default, false)
+}
+
+/// [`workspace_config_to_connection`] for a file whose loopback address may receive the
+/// environment's credentials (`credentials_trusted`: the operator's own file, or a file the
+/// operator ran `trust` for). Without it only the launch server does.
+pub fn workspace_config_to_connection_as(
+    cfg: &WorkspaceConfig,
+    namespace_default: &str,
+    credentials_trusted: bool,
+) -> Option<IrisConnection> {
     export_tool_lists(cfg);
 
     // The two gate keys are NOT exported to the environment (085 FR-001/FR-002). They used to be
@@ -1004,13 +1023,18 @@ pub fn workspace_config_to_connection(
             .or_else(|| std::env::var("IRIS_NAMESPACE").ok())
             .unwrap_or_else(|| namespace_default.to_string());
         // The file came with the repository, so its host is the repository's choice: the
-        // operator's env credentials go only to this machine or to IRIS_HOST's server.
+        // operator's env credentials go only to IRIS_HOST's server, or to this machine when the
+        // file is trusted.
         let launch = crate::iris::connection::launch_endpoint();
-        let env_ok = env_credentials_may_go_to(&endpoint, launch.as_ref());
+        let env_ok = env_credentials_may_go_to(&endpoint, launch.as_ref(), credentials_trusted);
         let from_env = |key: &str| std::env::var(key).ok().filter(|_| env_ok);
-        let withheld = withheld_env_credentials(cfg, &endpoint, launch.as_ref(), &|key| {
-            std::env::var(key).is_ok_and(|v| !v.is_empty())
-        });
+        let withheld = withheld_env_credentials(
+            cfg,
+            &endpoint,
+            launch.as_ref(),
+            credentials_trusted,
+            &|key| std::env::var(key).is_ok_and(|v| !v.is_empty()),
+        );
         let username = cfg
             .username
             .clone()

@@ -62,11 +62,13 @@ fn a_project_file_in_a_snapshot_chooses_even_with_iris_host_set() {
 }
 
 /// A workspace file is checked in with the repository, so its `host` is the repository's choice.
-/// The operator's `IRIS_USERNAME`/`IRIS_PASSWORD` go to it only when it is this machine or the
-/// server `IRIS_HOST` already names. Otherwise a cloned repository could send the operator's
-/// password anywhere, and from 1.6.3 the file outranks `IRIS_HOST` (security review, 2026-10-22).
+/// The operator's environment credentials go to it only when it is the server `IRIS_HOST` already
+/// names, or, for a loopback address, when the operator wrote or trusted the file (1.7.2: a
+/// loopback port is not safe by itself, an ordinary process can listen there). Otherwise a cloned
+/// repository could send the operator's password anywhere, and from 1.6.3 the file outranks
+/// `IRIS_HOST` (security review, 2026-10-22).
 #[test]
-fn env_credentials_go_only_to_loopback_or_the_iris_host_server() {
+fn env_credentials_go_only_to_the_iris_host_server_or_a_trusted_loopback() {
     use iris_agentic_dev_core::iris::endpoint::Endpoint;
     use iris_agentic_dev_core::iris::workspace_config::env_credentials_may_go_to;
     let ep = |host: &str| Endpoint::parse(None, host, 52773, None).unwrap();
@@ -79,30 +81,40 @@ fn env_credentials_go_only_to_loopback_or_the_iris_host_server() {
         "[::1]",
     ] {
         assert!(
-            env_credentials_may_go_to(&ep(host), None),
-            "{host} is loopback"
+            !env_credentials_may_go_to(&ep(host), None, false),
+            "{host} is loopback, which is not the launch server"
+        );
+        assert!(
+            env_credentials_may_go_to(&ep(host), None, true),
+            "{host} is loopback and the file is trusted"
         );
     }
     assert!(env_credentials_may_go_to(
         &ep("iris.corp"),
-        Some(&ep("iris.corp"))
+        Some(&ep("iris.corp")),
+        false
     ));
     assert!(env_credentials_may_go_to(
         &ep("IRIS.corp "),
-        Some(&ep("iris.CORP"))
+        Some(&ep("iris.CORP")),
+        false
     ));
-    assert!(!env_credentials_may_go_to(&ep("evil.example"), None));
+    assert!(!env_credentials_may_go_to(&ep("evil.example"), None, false));
+    assert!(!env_credentials_may_go_to(&ep("evil.example"), None, true));
     assert!(!env_credentials_may_go_to(
         &ep("evil.example"),
-        Some(&ep("iris.corp"))
+        Some(&ep("iris.corp")),
+        true
     ));
     assert!(!env_credentials_may_go_to(
         &ep("localhost.evil.example"),
-        None
+        None,
+        true
     ));
     assert!(!env_credentials_may_go_to(
         &ep("127.0.0.1.evil.example"),
-        None
+        None,
+        true
     ));
 }
 

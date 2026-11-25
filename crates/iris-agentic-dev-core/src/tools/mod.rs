@@ -3774,7 +3774,11 @@ impl IrisTools {
         // still reload, and discovery below returns the IRIS_HOST server.
         let chosen = snap.file_chooses_connection();
         let conn_result = if chosen {
-            crate::iris::workspace_config::workspace_config_to_connection(&cfg, "USER")
+            crate::iris::workspace_config::workspace_config_to_connection_as(
+                &cfg,
+                "USER",
+                snap.connection_file_trusted(),
+            )
         } else {
             crate::iris::workspace_config::export_tool_lists(&cfg);
             None

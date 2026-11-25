@@ -635,8 +635,22 @@ fn operator_loosening_does_not_follow_an_untrusted_file_to_a_remote_host() {
         .iter()
         .any(|i| i.id == "default:write_tools_enabled"));
 
-    // The same operator file and a loopback host: the settings apply.
+    // A loopback host is not enough on its own (1.7.2): any process on the workstation can listen
+    // on a port there, so the settings follow it only when it is the launch server or the file is
+    // trusted.
     let (snap, _t, _p) = load(op, "host = \"localhost\"\nweb_port = 52780\n", |_| {});
+    let p = snap.effective_policy("default");
+    assert_ne!(p.destructive_tools.value, Some(true));
+    assert_ne!(p.write_tools.value, Some(true));
+
+    // The loopback host the launch settings name: the settings apply.
+    let (snap, _t, _p) = load(op, "host = \"localhost\"\nweb_port = 52780\n", |i| {
+        i.host_env = Some("localhost".to_string());
+        i.launch_endpoint = Some(
+            iris_agentic_dev_core::iris::endpoint::Endpoint::parse(None, "localhost", 52780, None)
+                .unwrap(),
+        );
+    });
     let p = snap.effective_policy("default");
     assert_eq!(p.destructive_tools.value, Some(true));
     assert_eq!(p.write_tools.value, Some(true));

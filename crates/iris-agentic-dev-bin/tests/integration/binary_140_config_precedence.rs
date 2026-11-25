@@ -348,10 +348,11 @@ fn a_workspace_file_naming_another_host_gets_no_env_credentials() {
     assert!(!v.to_string().contains("OpsSecret140"), "never echoed: {v}");
 }
 
-/// The same file naming this machine still takes the env credentials.
+/// The same file naming this machine's server that `IRIS_HOST` and `IRIS_WEB_PORT` name still takes
+/// the env credentials.
 #[test]
 #[ignore = "requires the built binary"]
-fn a_workspace_file_naming_localhost_keeps_the_env_credentials() {
+fn a_workspace_file_naming_the_launch_server_on_localhost_keeps_the_env_credentials() {
     let Some(_bin) = require_iad_binary() else {
         return;
     };
@@ -363,9 +364,35 @@ fn a_workspace_file_naming_localhost_keeps_the_env_credentials() {
         &[
             ("IRIS_USERNAME", "opsuser"),
             ("IRIS_PASSWORD", "OpsSecret140"),
+            ("IRIS_HOST", "localhost"),
+            ("IRIS_WEB_PORT", "1"),
         ],
     );
     assert!(v["credentials_withheld"].is_null(), "{v}");
+}
+
+/// 1.7.2: a loopback port the launch settings do not name gets nothing either, because any process
+/// on the workstation can listen there. `trust` for the file lifts it.
+#[test]
+#[ignore = "requires the built binary"]
+fn a_workspace_file_naming_another_localhost_port_gets_no_env_credentials() {
+    let Some(_bin) = require_iad_binary() else {
+        return;
+    };
+    let root = std::env::temp_dir().join("iad-172-creds-loopback");
+    let v = check_config_in(
+        &root.join("project"),
+        &root.join("home"),
+        "host = \"localhost\"\nweb_port = 1\n",
+        &[
+            ("IRIS_USERNAME", "opsuser"),
+            ("IRIS_PASSWORD", "OpsSecret172"),
+        ],
+    );
+    let note = v["credentials_withheld"].as_str().unwrap_or_default();
+    assert!(note.contains("IRIS_PASSWORD"), "{v}");
+    assert!(note.contains("trust"), "{v}");
+    assert!(!v.to_string().contains("OpsSecret172"), "never echoed: {v}");
 }
 
 /// A scheme that is not http or https could carry the URL to another host past the loopback

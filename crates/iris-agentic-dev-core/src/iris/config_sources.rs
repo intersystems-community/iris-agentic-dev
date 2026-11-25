@@ -103,7 +103,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("enabled_tools", Tightening, "an allowlist can only remove tools", "enabled_tools = [\"iris_info\"]\n"),
     decl("container", Loosening, "opens the docker leg, which runs as the container's OS user and checks no password, on a container the file names", "container = \"c\"\n"),
     decl("namespace", Neutral, "default namespace; reaches no further than the account's own rights", "namespace = \"USER\"\n"),
-    decl("host", Neutral, "where the server is; credentials follow the address, which trust records", "host = \"h\"\n"),
+    decl("host", Neutral, "where the server is; credentials follow the address, which trust records, and a loopback address is a loosening setting of its own (`connection.credentials`)", "host = \"h\"\n"),
     decl("web_port", Neutral, "where the server is", "web_port = 52773\n"),
     decl("port", Neutral, "alias of web_port", "port = 52773\n"),
     decl("web_prefix", Neutral, "where the server is", "web_prefix = \"p\"\n"),
@@ -915,6 +915,20 @@ fn instance_address_lines(name: &str, t: &toml::Table) -> Vec<String> {
 /// level and per instance.
 const LOOSENING_STRING_KEYS: [&str; 3] = ["ssh_host", "service_username", "container"];
 
+/// The address a file's `host` names when it is this machine (the whole `scheme://host:port/prefix`,
+/// so a moved port lapses trust). The operator's environment credentials go to a loopback address
+/// of a project file only when the operator ran `trust` for it, because an ordinary process on the
+/// workstation can listen on any port there; a loopback address is therefore a loosening setting.
+/// Only the file's own connection counts: an `[instance.<name>]` entry never receives the
+/// environment's credentials, and the operator's loosening follows one only when the file is
+/// trusted for another reason or names the launch server (`Binding`). `None` for a file with no
+/// `host` or one that names another machine.
+fn loopback_address(t: &toml::Table) -> Option<String> {
+    t.get("host").and_then(str_of)?;
+    let e = endpoint_of(t, None)?;
+    e.is_loopback().then(|| e.to_string())
+}
+
 /// The file's `mode` when it is anything but `operate`. `operate` is what turns the declared
 /// instances and their roles on, so any other value, written in a workspace file, would move an
 /// `operate` fleet to a workbench. The test is the one the role resolution makes: the exact
@@ -948,6 +962,9 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
     }
     if let Some(m) = mode_loosening(table) {
         push("mode".to_string(), q(&m));
+    }
+    if let Some(a) = loopback_address(table) {
+        push("connection.credentials".to_string(), q(&a));
     }
 
     if let Some(policies) = table.get("policy").and_then(|p| p.as_table()) {
@@ -1609,8 +1626,9 @@ impl ConfigSnapshot {
                 may_receive_credentials: ws_host
                     .as_deref()
                     .map(|_| {
-                        endpoint_of(t, launch_srv.as_ref())
-                            .is_some_and(|e| env_credentials_may_go_to(&e, launch_srv.as_ref()))
+                        endpoint_of(t, launch_srv.as_ref()).is_some_and(|e| {
+                            env_credentials_may_go_to(&e, launch_srv.as_ref(), false)
+                        })
                     })
                     .unwrap_or(true),
             },
@@ -1651,7 +1669,7 @@ impl ConfigSnapshot {
                             Binding::WorkspaceChosen {
                                 may_receive_credentials: endpoint_of(i, launch_srv.as_ref())
                                     .is_some_and(|e| {
-                                        env_credentials_may_go_to(&e, launch_srv.as_ref())
+                                        env_credentials_may_go_to(&e, launch_srv.as_ref(), false)
                                     }),
                             }
                         }
@@ -1798,6 +1816,7 @@ impl ConfigSnapshot {
                     cfg,
                     &endpoint,
                     launch.as_ref(),
+                    self.connection_file_trusted(),
                     &|key| match &inputs.env_credentials_set {
                         Some(set) => set.iter().any(|k| k == key),
                         None => std::env::var(key).is_ok_and(|v| !v.is_empty()),
@@ -1814,8 +1833,9 @@ impl ConfigSnapshot {
                         reason: crate::iris::workspace_config::credentials_withheld_note(
                             &withheld, &endpoint,
                         ),
-                        lift: "put username and password in the file, or point IRIS_HOST \
-                               (scheme, port, prefix) at the file's server"
+                        lift: "put username and password in the file, point IRIS_HOST \
+                               (scheme, port, prefix) at the file's server, or run \
+                               `iris-agentic-dev trust` for the file"
                             .to_string(),
                     });
                 }
@@ -1835,6 +1855,17 @@ impl ConfigSnapshot {
 
     pub fn is_invalid(&self) -> bool {
         !self.errors.is_empty()
+    }
+
+    /// May the connection file's loopback address receive the environment's credentials? The
+    /// operator's own file does; a workspace or `--config` file does once the operator has run
+    /// `trust` for it.
+    pub fn connection_file_trusted(&self) -> bool {
+        match &self.connection_config {
+            Some((_, _, FileKind::Operator)) => true,
+            Some(_) => self.trust().is_trusted(),
+            None => false,
+        }
     }
 
     /// The workspace-layer file's trust state (`NotNeeded` when there is none).

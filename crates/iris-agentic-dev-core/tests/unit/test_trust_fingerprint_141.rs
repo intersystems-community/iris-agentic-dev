@@ -57,6 +57,7 @@ namespace = "PRODNS"
     let expected: Vec<&str> = vec![
         r#"compile_time_gate = false"#,
         r#"connection = "http://localhost:52780""#,
+        r#"connection.credentials = "http://localhost:52780""#,
         r#"connection.namespace = "USER""#,
         r#"destructive_tools_enabled = true"#,
         r#"instance.prod.address = "https://prod.internal:443""#,
@@ -253,6 +254,7 @@ fn trust_covers_the_address_the_settings_apply_to() {
         "/proj/.iris-agentic-dev.toml",
         &[
             r#"connection = "http://localhost:52780""#,
+            r#"connection.credentials = "http://localhost:52780""#,
             r#"connection.namespace = "USER""#,
             "write_tools_enabled = true",
         ],
