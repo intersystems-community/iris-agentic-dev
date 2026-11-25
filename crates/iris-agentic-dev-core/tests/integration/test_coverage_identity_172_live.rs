@@ -158,7 +158,7 @@ async fn teardown(tools: &IrisTools) {
 
 /// Tools whose default connection is `container` alone, with the operator's service account in the
 /// environment (set by the caller), under an operator file that opens the gates.
-async fn docker_only_tools() -> (IrisTools, tempfile::TempDir) {
+pub async fn docker_only_tools(extra_operator_file: &str) -> (IrisTools, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let home = root.join("home");
@@ -168,7 +168,9 @@ async fn docker_only_tools() -> (IrisTools, tempfile::TempDir) {
     std::fs::write(
         home.join(CONFIG_FILE_NAME),
         "write_tools_enabled = true\ndestructive_tools_enabled = true\n\n\
-         [policy.default]\nmcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\ndataPolicy = \"allow\"\n",
+         [policy.default]\nmcpTemplate = \"dev\"\nwriteTools = true\ndestructiveTools = true\ndataPolicy = \"allow\"\n"
+            .to_string()
+            + extra_operator_file,
     )
     .unwrap();
     let inputs = LoadInputs {
@@ -223,7 +225,7 @@ async fn the_coverage_report_runs_as_the_service_account_and_not_the_os_user() {
     env.set("IRIS_CONTAINER", &c.name);
     env.set("IRIS_SERVICE_USERNAME", &acct.user);
     env.set("IRIS_SERVICE_PASSWORD", "Pw172Cov1x");
-    let (tools, _dir) = docker_only_tools().await;
+    let (tools, _dir) = docker_only_tools("").await;
     let b = iris_test_with_coverage(&tools).await;
     drop(env);
 
@@ -259,7 +261,7 @@ async fn an_account_the_monitor_admits_gets_a_report_and_the_monitor_is_stopped(
     env.set("IRIS_CONTAINER", &c.name);
     env.set("IRIS_SERVICE_USERNAME", &acct.user);
     env.set("IRIS_SERVICE_PASSWORD", "Pw172Cov2x");
-    let (tools, _dir) = docker_only_tools().await;
+    let (tools, _dir) = docker_only_tools("").await;
     let b = iris_test_with_coverage(&tools).await;
     drop(env);
 

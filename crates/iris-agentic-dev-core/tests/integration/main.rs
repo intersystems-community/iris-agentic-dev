@@ -32,6 +32,7 @@ mod support_identity_141;
 mod test_admin_api_guardrail_live;
 mod test_admin_e2e;
 mod test_aihub_139_live;
+mod test_alias_account_172_live;
 mod test_attribution_live;
 mod test_benchmark_live;
 mod test_body_read_ack_171_live;
