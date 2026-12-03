@@ -486,3 +486,117 @@ async fn making_the_tools_leaves_iris_container_as_it_was() {
         "make_tools left IRIS_CONTAINER set for the rest of the process"
     );
 }
+
+// ── iris_production start/update: progress lines ahead of the verdict (#211) ───
+
+const VERDICT_PROD: &str = "IadVerdict211.Prod";
+
+/// Create an empty production class, stopping whatever production the namespace has running.
+async fn create_empty_production(conn: &IrisConnection, client: &reqwest::Client) {
+    let code = format!(
+        r#"Do ##class(Ens.Director).StopProduction(10,1)
+Do ##class(Ens.Director).CleanProduction()
+Do $System.OBJ.Delete("{VERDICT_PROD}","-d")
+Set cd=##class(%Dictionary.ClassDefinition).%New("{VERDICT_PROD}")
+Set cd.Super="Ens.Production"
+Set xd=##class(%Dictionary.XDataDefinition).%New()
+Set xd.Name="ProductionDefinition"
+Do xd.Data.Write("<Production Name=""{VERDICT_PROD}""></Production>")
+Do cd.XDatas.Insert(xd)
+Set sc=cd.%Save() If 'sc {{ Write "save failed: ",$System.Status.GetErrorText(sc) Quit }}
+Set sc=$System.OBJ.Compile("{VERDICT_PROD}","-d") If 'sc {{ Write "compile failed: ",$System.Status.GetErrorText(sc) Quit }}
+Write "created""#
+    );
+    let out = conn
+        .execute_via_generator(&code, "USER", client)
+        .await
+        .expect("creating the production failed");
+    assert!(out.trim().ends_with("created"), "got {out:?}");
+}
+
+/// On IRIS 2026.3 and later, StartProduction and UpdateProduction run Ens.Director in a worker job,
+/// and its progress lines ("... starting...", "... started.") reach the capture file ahead of the
+/// verdict. A real start, update and stop must still report success, and a start that fails must
+/// still report the status text. Before 2026.3 nothing is written ahead of the verdict, so this
+/// also holds the older shape.
+#[tokio::test]
+#[ignore]
+async fn live_production_start_update_stop_report_success() {
+    use iris_agentic_dev_core::tools::interop::{
+        interop_production_start_impl, interop_production_stop_impl,
+        interop_production_update_impl, ProductionNameParams, ProductionStopParams,
+        ProductionUpdateParams,
+    };
+
+    let Some((conn, client)) = make_conn() else {
+        panic!("IRIS_HOST unset; set IRIS_HOST=localhost IRIS_WEB_PORT=52780");
+    };
+    create_empty_production(&conn, &client).await;
+
+    let start = parse_json(
+        interop_production_start_impl(
+            Some(&conn),
+            ProductionNameParams {
+                production: Some(VERDICT_PROD.to_string()),
+                namespace: "USER".to_string(),
+            },
+        )
+        .await
+        .expect("start"),
+    );
+    let update: ProductionUpdateParams =
+        serde_json::from_value(serde_json::json!({"namespace": "USER"})).expect("update params");
+    let update = parse_json(
+        interop_production_update_impl(Some(&conn), update)
+            .await
+            .expect("update"),
+    );
+    let stop: ProductionStopParams =
+        serde_json::from_value(serde_json::json!({"namespace": "USER"})).expect("stop params");
+    let stop = parse_json(
+        interop_production_stop_impl(Some(&conn), stop)
+            .await
+            .expect("stop"),
+    );
+    let missing = parse_json(
+        interop_production_start_impl(
+            Some(&conn),
+            ProductionNameParams {
+                production: Some("IadVerdict211.NoSuchProd".to_string()),
+                namespace: "USER".to_string(),
+            },
+        )
+        .await
+        .expect("start missing"),
+    );
+
+    let _ = conn
+        .execute_via_generator(
+            &format!(
+                r#"Do ##class(Ens.Director).StopProduction(10,1)
+Do $System.OBJ.Delete("{VERDICT_PROD}","-d")"#
+            ),
+            "USER",
+            &client,
+        )
+        .await;
+
+    assert_eq!(start["success"].as_bool(), Some(true), "start: {start}");
+    assert_eq!(start["state"].as_str(), Some("Running"), "start: {start}");
+    assert_eq!(update["success"].as_bool(), Some(true), "update: {update}");
+    assert_eq!(stop["success"].as_bool(), Some(true), "stop: {stop}");
+    assert_eq!(
+        missing["error_code"].as_str(),
+        Some("INTEROP_ERROR"),
+        "missing: {missing}"
+    );
+    let msg = missing["error"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("ErrInvalidProduction"),
+        "the status text must reach the caller: {missing}"
+    );
+    assert!(
+        !msg.contains("IAD_VERDICT") && !msg.contains("Ens.Director:"),
+        "only the status text, not the marker or the log lines: {missing}"
+    );
+}

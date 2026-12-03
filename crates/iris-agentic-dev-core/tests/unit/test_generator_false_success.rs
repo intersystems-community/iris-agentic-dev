@@ -14,7 +14,7 @@ use iris_agentic_dev_core::tools::admin_tools::username_from_generator_output;
 use iris_agentic_dev_core::tools::coverage::parse_stop_output;
 use iris_agentic_dev_core::tools::interop::{
     build_production_recover_code, build_production_start_code, build_production_stop_code,
-    build_production_update_code,
+    build_production_update_code, director_verdict,
 };
 use iris_agentic_dev_core::tools::skills_tools::forget_confirmed;
 
@@ -242,4 +242,87 @@ fn production_recover_brackets_the_device() {
         "recover must snapshot and restore $IO:\n{code}"
     );
     assert_device_bracketed(&code, "RecoverProduction");
+}
+
+// ── Ens.Director production operations: the verdict marker (#211) ─────────────
+
+/// Every builder writes its verdict on a line of its own, behind the marker, so whatever IRIS
+/// writes to the device during the call cannot run into it.
+#[test]
+fn production_builders_write_the_verdict_behind_the_marker() {
+    for (name, code) in [
+        ("start", build_production_start_code("Demo.Production")),
+        ("stop", build_production_stop_code(10, false)),
+        ("update", build_production_update_code(10, false)),
+        ("recover", build_production_recover_code()),
+    ] {
+        assert!(
+            code.contains(r#"Write !,"IAD_VERDICT:OK""#),
+            "{name}: the OK verdict must start a new line behind the marker:\n{code}"
+        );
+        assert!(
+            code.contains(r#"Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc)"#),
+            "{name}: the error verdict must start a new line behind the marker:\n{code}"
+        );
+    }
+}
+
+#[test]
+fn verdict_ok_alone() {
+    assert_eq!(director_verdict("IAD_VERDICT:OK"), Ok(()));
+    // `Write !` on a fresh capture file leaves an empty first line.
+    assert_eq!(director_verdict("\nIAD_VERDICT:OK\n"), Ok(()));
+}
+
+#[test]
+fn verdict_ok_after_the_progress_lines_iris_2026_3_writes() {
+    // Captured from IRIS 2026.3 (Build 212U). StartProduction runs in a Work Queue Manager worker
+    // there, and Ens.Util.Log writes the worker's Ens.Director log lines to the caller's device.
+    let start = "04:08:53.868:Ens.Director: Production 'IadJa.Prod' starting...\n\
+                 04:08:53.877:Ens.Director: Production 'IadJa.Prod' started.\n\
+                 IAD_VERDICT:OK";
+    assert_eq!(director_verdict(start), Ok(()));
+    let update = "04:08:54.541:Ens.Director: Production 'IadJa.Prod' updating... (UpdateTimeout: 30s, Force flag: 0)\n\
+                  04:08:54.541:Ens.Director: Production 'IadJa.Prod' is up-to-date.\n\
+                  IAD_VERDICT:OK";
+    assert_eq!(director_verdict(update), Ok(()));
+    // The same on a jpuw (Japanese) instance.
+    let ja = "04:10:41.773:Ens.Director: プロダクション 'IadJa.Prod' 開始中...\n\
+              04:10:41.781:Ens.Director: プロダクション 'IadJa.Prod' が開始しました。\n\
+              IAD_VERDICT:OK";
+    assert_eq!(director_verdict(ja), Ok(()));
+}
+
+#[test]
+fn verdict_error_carries_the_status_text_only() {
+    let out = "04:08:55.867:Ens.Director: ERROR <Ens>ErrInvalidProduction: Invalid Production\n\
+               04:08:55.867:Ens.Director: ERROR <Ens>ErrInvalidProduction: Invalid Production\n\
+               IAD_VERDICT:ERROR:ERROR <Ens>ErrInvalidProduction: Invalid Production";
+    assert_eq!(
+        director_verdict(out),
+        Err("ERROR <Ens>ErrInvalidProduction: Invalid Production".to_string())
+    );
+    // jpuw localizes the status text; the marker does not change.
+    assert_eq!(
+        director_verdict(
+            "IAD_VERDICT:ERROR:エラー <Ens>ErrInvalidProduction: 不正なプロダクションです"
+        ),
+        Err("エラー <Ens>ErrInvalidProduction: 不正なプロダクションです".to_string())
+    );
+}
+
+#[test]
+fn verdict_missing_is_an_error_with_the_output() {
+    assert!(director_verdict("").is_err());
+    // A bare OK is not a verdict: only the marker line counts.
+    assert_eq!(director_verdict("OK"), Err("OK".to_string()));
+    let crashed = "ERROR: <UNDEFINED>zExecute+9^IrisDevTmp.IrisDevRun4f2a1c9b.1 *sc";
+    assert_eq!(director_verdict(crashed), Err(crashed.to_string()));
+}
+
+#[test]
+fn verdict_reads_only_the_last_marker_line() {
+    // A log line that happens to contain the marker text further up does not decide anything.
+    let out = "IAD_VERDICT:OK\nIAD_VERDICT:ERROR:ERROR #5001: boom";
+    assert_eq!(director_verdict(out), Err("ERROR #5001: boom".to_string()));
 }
