@@ -17,6 +17,13 @@ set -euo pipefail
 # Failure philosophy: fail OPEN when gates are not configured (runtime not
 # projected, jq absent) -- an uninitialised repo must never trap the agent --
 # and fail CLOSED when a configured gate reports a failure.
+#
+# verify.sh exit 3 is neither: no gate failed, but one has no result (a
+# project gate stopped at its time limit, an accept block at its hang
+# guard; lib/watch.sh), which on a loaded machine says nothing about the
+# work. The stop is allowed with a warning that names
+# each such gate and criterion; the git and CI boundaries refuse the same
+# run.
 
 INPUT="$(cat 2>/dev/null || true)"
 
@@ -49,6 +56,17 @@ case "$RC" in
         ;;
     0)
         printf '%s\n' "$OUTPUT"
+        exit 0
+        ;;
+    3)
+        # The warning goes to the user as the hook's systemMessage and,
+        # with the report, to stderr.
+        # The report's "[inconclusive] <gate> -- <detail>" lines: a project
+        # gate by name, the spec gate with each criterion in its detail.
+        NAMED="$(grep '^  \[inconclusive\] ' <<<"$OUTPUT" | sed 's/^  \[inconclusive\] //' || true)"
+        WARNING="gates: warning: INCONCLUSIVE at the agent boundary, not passed and not failed: ${NAMED//$'\n'/; }. Nothing was proven; the commit and CI gates will refuse this until it gives a result."
+        printf '%s\n\n%s\n' "$OUTPUT" "$WARNING" >&2
+        jq -cn --arg m "$WARNING" '{ systemMessage: $m }' 2>/dev/null || true
         exit 0
         ;;
     *)

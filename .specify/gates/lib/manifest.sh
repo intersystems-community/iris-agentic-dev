@@ -22,6 +22,7 @@
 #   gates_ci_body <root>                   # live text of those files
 #   gates_ci_present <root>                # template step ids those files run
 #   gates_ci_missing <root>                # template step ids those files lack
+#   gates_ci_pr_own_copy <root>            # true: the pr step never runs the base's runtime
 #   gates_classify <root> <src-abs> <target-rel>
 #       absent | upstream | pristine | edited | held
 #
@@ -336,6 +337,17 @@ gates_ci_pr_snippet() { # <github|gitlab|jenkins>
                 '          export CI_MERGE_REQUEST_DESCRIPTION="" CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED=false' \
                 '          ;;' \
                 '      esac' \
+                '      bot_branches=""' \
+                '      set -f' \
+                '      for p in $bot_branches; do' \
+                '        case "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-fork}:${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-}" in' \
+                '          "${CI_MERGE_REQUEST_PROJECT_ID:-none}:$p"*)' \
+                '            echo "pr-check: the source branch ${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME} has the bot branch prefix $p; its description (quoted release notes) is not checked"' \
+                '            export CI_MERGE_REQUEST_DESCRIPTION="" CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED=false' \
+                '            ;;' \
+                '        esac' \
+                '      done' \
+                '      set +f' \
                 '      base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"' \
                 '      if [ -z "$base" ]; then' \
                 '        bash .specify/gates/pr-check.sh' \
@@ -1164,6 +1176,22 @@ gates_ci_present() { # <root>
         if grep -qE "$re" <<<"$body"; then printf '%s\n' "$id"; fi
     done < <(gates_ci_steps)
     return 0
+}
+
+# True when the gates pipelines run pr-check.sh and nowhere set
+# GATES_RUNTIME_DIR: the pr step then runs the checkout's own copy, so a
+# pull request is judged by the rules it carries, not by the base
+# revision's (#166). The template's step sets the variable for the base
+# run and keeps a bare call only as the adoption fallback, so the judgment
+# is over the whole live text, not per line. Set means assigned: in the
+# shell (NAME=), as a YAML key (NAME:) or in a Jenkins environment block
+# (NAME =). Reading it (${NAME:-}) sets nothing.
+gates_ci_pr_own_copy() { # <root>
+    local body
+    body="$(gates_ci_body "$1")"
+    [[ -n "$body" ]] || return 1
+    grep -qE "$(gates_ci_step_re pr)" <<<"$body" || return 1
+    ! grep -qE '(^|[^[:alnum:]_])GATES_RUNTIME_DIR[[:space:]]*(=|:([[:space:]]|$))' <<<"$body"
 }
 
 gates_ci_missing() { # <root>

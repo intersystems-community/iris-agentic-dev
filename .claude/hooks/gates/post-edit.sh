@@ -25,7 +25,15 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 0
 fi
 
-INPUT=$(cat /dev/stdin)
+# Plain cat reads fd 0 itself. `cat /dev/stdin` opens a path, which fails
+# on Linux (ENXIO) when the input arrives over a UNIX socket.
+# A read failure is reported, not taken for "no file" (exit 1: Claude Code
+# shows it as a hook error and goes on).
+if ! INPUT=$(cat); then
+    echo "gates: post-edit: cannot read the hook input, not formatting" \
+        "(run /speckit.gates.doctor)" >&2
+    exit 1
+fi
 FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null || echo "")
 
 if [[ -z "$FILE_PATH" ]] || [[ ! -f "$FILE_PATH" ]]; then
