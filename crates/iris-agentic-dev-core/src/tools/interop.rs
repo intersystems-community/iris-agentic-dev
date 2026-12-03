@@ -207,6 +207,10 @@ pub async fn interop_production_status_impl(
 
 /// The line every production builder writes its verdict behind (#211).
 const VERDICT_MARKER: &str = "IAD_VERDICT:";
+/// The whole verdict line for success.
+const VERDICT_OK: &str = "IAD_VERDICT:OK";
+/// The verdict prefix for failure; the status text follows it.
+const VERDICT_ERROR: &str = "IAD_VERDICT:ERROR:";
 
 /// The verdict a production builder wrote: `Ok` for `IAD_VERDICT:OK`, the status text for
 /// `IAD_VERDICT:ERROR:<text>`, and the whole output when no verdict line is there.
@@ -220,11 +224,14 @@ pub fn director_verdict(output: &str) -> Result<(), String> {
     let verdict = output
         .lines()
         .map(str::trim)
-        .filter_map(|l| l.strip_prefix(VERDICT_MARKER))
-        .next_back();
+        .rfind(|l| l.starts_with(VERDICT_MARKER));
     match verdict {
-        Some("OK") => Ok(()),
-        Some(v) => Err(v.strip_prefix("ERROR:").unwrap_or(v).trim().to_string()),
+        Some(VERDICT_OK) => Ok(()),
+        Some(v) => Err(v
+            .strip_prefix(VERDICT_ERROR)
+            .unwrap_or(v)
+            .trim()
+            .to_string()),
         None => Err(output.trim().to_string()),
     }
 }
