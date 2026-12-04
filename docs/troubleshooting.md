@@ -306,7 +306,10 @@ iris-agentic-dev skill install           # Install the core skills for Claude Co
 iris-agentic-dev skill install objectscript-review --agent claude-code
 iris-agentic-dev skill list              # Show install status across agents
 iris-agentic-dev skill status            # Show managed vs user-authored skill files
-iris-agentic-dev trust [--show|--list|--revoke PATH]  # Let a project file's loosening settings apply (needs a terminal; restart iad after)
+iris-agentic-dev trust                   # Let a project file's loosening settings apply (needs a terminal; restart iad after)
+iris-agentic-dev trust --show            # Print what trusting would apply and write nothing
+iris-agentic-dev trust --list            # List the trust entries and whether each still matches
+iris-agentic-dev trust --revoke .iris-agentic-dev.toml   # Remove the trust entry for that file
 iris-agentic-dev --version               # Print version
 ```
 
