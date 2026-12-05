@@ -57,7 +57,8 @@ async fn every_converted_tool_is_callable_from_its_schema_alone() {
     }
     let client = LlmClient::from_env().expect(
         "IAD_SC007=1 asked for the SC-007 run, so a model is required: set \
-         IRIS_GENERATE_CLASS_MODEL and OPENAI_API_KEY (OPENAI_BASE_URL for a local server). \
+         IRIS_GENERATE_CLASS_MODEL, and ANTHROPIC_API_KEY for a Claude model or OPENAI_API_KEY \
+         for any other (OPENAI_BASE_URL for a local server). \
          Without one there is nothing to measure and a silent skip would read as a pass.",
     );
     let tasks = load_schema_tasks().expect("the embedded schema-call suite must parse");

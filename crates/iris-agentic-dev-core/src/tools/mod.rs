@@ -6441,10 +6441,7 @@ impl IrisTools {
             RETRY_TEMPLATE,
         };
         let llm = LlmClient::from_env().ok_or_else(|| {
-            McpError::invalid_request(
-                "LLM_UNAVAILABLE: Set IRIS_GENERATE_CLASS_MODEL and OPENAI_API_KEY",
-                None,
-            )
+            McpError::invalid_request(LlmClient::unavailable_message_from_env(), None)
         })?;
 
         let class_text = llm
@@ -6542,10 +6539,7 @@ impl IrisTools {
             extract_class_name, validate_cls_syntax, LlmClient, GENERATE_TEST_SYSTEM,
         };
         let llm = LlmClient::from_env().ok_or_else(|| {
-            McpError::invalid_request(
-                "LLM_UNAVAILABLE: Set IRIS_GENERATE_CLASS_MODEL and OPENAI_API_KEY",
-                None,
-            )
+            McpError::invalid_request(LlmClient::unavailable_message_from_env(), None)
         })?;
 
         let introspection_context = if let Some(iris) = self.target_conn_opt()?.as_deref() {

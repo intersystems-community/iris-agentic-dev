@@ -150,6 +150,63 @@ async fn without_an_llm_the_tool_says_so_and_touches_nothing() {
     );
 }
 
+/// The message names the key `LlmClient::from_env` would read: `ANTHROPIC_API_KEY` for a Claude
+/// model (direct or a Bedrock profile), `OPENAI_API_KEY` for any other, and both when no model
+/// is set. It used to say "OPENAI_API_KEY" for every model, so a Claude user set a key that
+/// changed nothing.
+#[test]
+fn the_unavailable_message_names_the_key_the_model_needs() {
+    use iris_agentic_dev_core::generate::LlmClient;
+    for model in ["claude-sonnet-5-5", "us.anthropic.claude-opus-5-5"] {
+        let m = LlmClient::unavailable_message(Some(model));
+        assert!(m.starts_with("LLM_UNAVAILABLE: "), "{m}");
+        assert!(
+            m.contains("ANTHROPIC_API_KEY") && !m.contains("OPENAI_API_KEY"),
+            "{m}"
+        );
+    }
+    let m = LlmClient::unavailable_message(Some("gpt-4.1"));
+    assert!(m.starts_with("LLM_UNAVAILABLE: "), "{m}");
+    assert!(
+        m.contains("OPENAI_API_KEY") && !m.contains("ANTHROPIC_API_KEY"),
+        "{m}"
+    );
+    let m = LlmClient::unavailable_message(None);
+    assert!(m.starts_with("LLM_UNAVAILABLE: "), "{m}");
+    for name in [
+        "IRIS_GENERATE_CLASS_MODEL",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+    ] {
+        assert!(m.contains(name), "{name} missing: {m}");
+    }
+}
+
+/// Both generate tools give that message: a Claude model with no key is told to set
+/// `ANTHROPIC_API_KEY`, not `OPENAI_API_KEY`.
+#[tokio::test]
+async fn a_claude_model_without_its_key_is_told_to_set_anthropic_api_key() {
+    let mut env = EnvGuard::new();
+    env.set("IRIS_GENERATE_CLASS_MODEL", "claude-sonnet-5-5");
+    env.unset("OPENAI_API_KEY");
+    env.unset("ANTHROPIC_API_KEY");
+    let rig = rig_with("", Toolset::Merged, &[]);
+    for (tool, args) in [
+        ("iris_generate_class", json!({"description": "a class"})),
+        ("iris_generate_test", json!({"class_name": "A.B"})),
+    ] {
+        let text = match rig.tools.call_gated(tool, args).await {
+            Err(e) => e,
+            Ok(r) => body_of(&r).to_string(),
+        };
+        assert!(text.contains("LLM_UNAVAILABLE"), "{tool}: {text}");
+        assert!(
+            text.contains("ANTHROPIC_API_KEY") && !text.contains("OPENAI_API_KEY"),
+            "{tool}: {text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_text_with_no_class_name_is_invalid_output_and_stores_nothing() {
     let llm = stub_llm("Class {\n}\n").await;
