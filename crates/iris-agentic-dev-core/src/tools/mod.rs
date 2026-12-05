@@ -579,7 +579,7 @@ pub fn translate_sql_macros(code: &str) -> TranslationResult {
                 // Unknown — leave unchanged with warning
                 warnings.push(format!(
                     "&sql({}) at macro #{} was not translated — unrecognized SQL statement type.",
-                    &sql_content[..sql_content.len().min(50)],
+                    sql_content.chars().take(50).collect::<String>(),
                     rs_counter
                 ));
                 output.push_str(&format!("&sql({})", sql_content));
@@ -10660,6 +10660,28 @@ mod tests {
             result.warnings
         );
         assert!(result.translated_code.contains("&sql(EXEC stored_proc)"));
+    }
+
+    #[test]
+    fn translate_sql_unknown_type_warning_cuts_on_a_char_boundary() {
+        // #210: the warning quotes the first 50 characters of the SQL text. A byte slice panicked
+        // when byte 50 fell inside a multi-byte character ('名' is bytes 49..52 here).
+        let sql = "DECLARE C CURSOR FOR SELECT 氏名氏名氏名氏名氏名氏名氏名氏名 FROM T";
+        assert!(
+            !sql.is_char_boundary(50),
+            "the case must put byte 50 inside a character"
+        );
+        let input = format!("  &sql({sql})\n  Write \"done\",!");
+        let result = translate_sql_macros(&input);
+        assert!(result.found);
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        let quoted: String = sql.chars().take(50).collect();
+        assert!(
+            result.warnings[0].contains(&format!("&sql({quoted})")),
+            "the warning quotes the first 50 characters: {:?}",
+            result.warnings
+        );
+        assert!(result.translated_code.contains(&format!("&sql({sql})")));
     }
 
     // ── &sql translation: SELECT without SELECT keyword in col list ───────────
