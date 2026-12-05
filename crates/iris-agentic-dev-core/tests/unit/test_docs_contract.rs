@@ -404,6 +404,37 @@ fn is_env_var(tok: &str) -> bool {
             .any(|m| *m == Mention::Read || *m == Mention::Written)
 }
 
+/// Does the source hold `tok` as a string literal of its own (`"CODE"`) or at the start of one
+/// (`"CODE: message"`)? Both are emitted: the second is the message of an `McpError`.
+fn emits_code(src: &str, tok: &str) -> bool {
+    src.contains(&format!("\"{tok}\"")) || src.contains(&format!("\"{tok}:"))
+}
+
+/// The two forms `"CODE"` and `"CODE: message"` both reach the client; the second is how
+/// `McpError::invalid_request` carries a code (`LLM_UNAVAILABLE`, `IRIS_UNREACHABLE`).
+#[test]
+fn emits_code_reads_both_forms_and_nothing_else() {
+    assert!(emits_code(
+        r#"json!({"error_code": "INVALID_OUTPUT"})"#,
+        "INVALID_OUTPUT"
+    ));
+    assert!(emits_code(
+        r#"invalid_request("LLM_UNAVAILABLE: Set it", None)"#,
+        "LLM_UNAVAILABLE"
+    ));
+    assert!(emits_code(
+        r#"format!("LLM_TIMEOUT: {}", e)"#,
+        "LLM_TIMEOUT"
+    ));
+    // A longer code, a code that ends in this one, and a comment do not count.
+    assert!(!emits_code(r#""LLM_UNAVAILABLE_X""#, "LLM_UNAVAILABLE"));
+    assert!(!emits_code(
+        r#""XLLM_UNAVAILABLE: set it""#,
+        "LLM_UNAVAILABLE"
+    ));
+    assert!(!emits_code("// returns LLM_UNAVAILABLE", "LLM_UNAVAILABLE"));
+}
+
 /// T050 / FR-015, FR-016a. Every error code the docs name is emitted somewhere in the binary.
 #[test]
 fn every_documented_error_code_is_emitted_by_the_binary() {
@@ -417,7 +448,7 @@ fn every_documented_error_code_is_emitted_by_the_binary() {
                 continue;
             }
             checked.insert(tok.to_string());
-            if !src.contains(&format!("\"{tok}\"")) {
+            if !emits_code(&src, tok) {
                 missing.entry(tok.to_string()).or_default().push(line.at());
             }
         }
