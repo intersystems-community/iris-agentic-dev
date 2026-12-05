@@ -205,6 +205,37 @@ pub async fn interop_production_status_impl(
     }
 }
 
+/// The line every production builder writes its verdict behind (#211).
+const VERDICT_MARKER: &str = "IAD_VERDICT:";
+/// The whole verdict line for success.
+const VERDICT_OK: &str = "IAD_VERDICT:OK";
+/// The verdict prefix for failure; the status text follows it.
+const VERDICT_ERROR: &str = "IAD_VERDICT:ERROR:";
+
+/// The verdict a production builder wrote: `Ok` for `IAD_VERDICT:OK`, the status text for
+/// `IAD_VERDICT:ERROR:<text>`, and the whole output when no verdict line is there.
+///
+/// Only the last marker line counts. From IRIS 2026.3 on Unix, `StartProduction` and
+/// `UpdateProduction` run Ens.Director in a Work Queue Manager worker, and `Ens.Util.Log` writes
+/// the worker's log lines ("... starting...", "... started.") to the caller's device. Those lines
+/// arrive in the capture file ahead of the verdict, in the instance's locale, so comparing the
+/// whole output against "OK" reported a production that had started as INTEROP_ERROR.
+pub fn director_verdict(output: &str) -> Result<(), String> {
+    let verdict = output
+        .lines()
+        .map(str::trim)
+        .rfind(|l| l.starts_with(VERDICT_MARKER));
+    match verdict {
+        Some(VERDICT_OK) => Ok(()),
+        Some(v) => Err(v
+            .strip_prefix(VERDICT_ERROR)
+            .unwrap_or(v)
+            .trim()
+            .to_string()),
+        None => Err(output.trim().to_string()),
+    }
+}
+
 /// `Ens.Director.StartProduction` — device snapshot, call, device restore, then the verdict.
 ///
 /// StartProduction brings up the production's jobs, and starting a job can leave the current device
@@ -217,7 +248,7 @@ pub fn build_production_start_code(production: &str) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).StartProduction({})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         crate::objectscript::os_str_expr(production)
     )
 }
@@ -233,7 +264,7 @@ pub fn build_production_stop_code(timeout: u32, force: bool) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).StopProduction({},{})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         timeout,
         if force { 1 } else { 0 }
     )
@@ -249,7 +280,7 @@ pub fn build_production_update_code(timeout: u32, force: bool) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).UpdateProduction({},{})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         timeout,
         if force { 1 } else { 0 }
     )
@@ -265,7 +296,7 @@ pub fn build_production_recover_code() -> String {
     r#"Set tIO=$IO
 Set sc=##class(Ens.Director).RecoverProduction()
 Use tIO
-If $System.Status.IsError(sc) { Write "ERROR:"_$System.Status.GetErrorText(sc) } Else { Write "OK" }"#
+If $System.Status.IsError(sc) { Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) } Else { Write !,"IAD_VERDICT:OK" }"#
         .to_string()
 }
 
@@ -286,14 +317,10 @@ pub async fn interop_production_start_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Running"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Running"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -321,14 +348,10 @@ pub async fn interop_production_stop_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Stopped"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Stopped"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -356,14 +379,12 @@ pub async fn interop_production_update_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => {
                 ok_json(serde_json::json!({"success": true, "message": "Production updated"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
             }
-        }
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -421,14 +442,10 @@ pub async fn interop_production_recover_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Running"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Running"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
