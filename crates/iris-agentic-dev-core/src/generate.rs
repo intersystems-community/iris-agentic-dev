@@ -121,6 +121,29 @@ impl LlmClient {
         })
     }
 
+    /// The `LLM_UNAVAILABLE` message for a missing model or key. It names the key
+    /// [`from_env`](Self::from_env) reads for `model`, so a Claude user is not sent to set
+    /// `OPENAI_API_KEY`, and names both when no model is set.
+    pub fn unavailable_message(model: Option<&str>) -> String {
+        match model {
+            None => "LLM_UNAVAILABLE: Set IRIS_GENERATE_CLASS_MODEL, and ANTHROPIC_API_KEY for a \
+                     Claude model or OPENAI_API_KEY for any other"
+                .to_string(),
+            Some(m) if Self::model_is_anthropic(m) => format!(
+                "LLM_UNAVAILABLE: IRIS_GENERATE_CLASS_MODEL is {m}, a Claude model; set \
+                 ANTHROPIC_API_KEY"
+            ),
+            Some(m) => {
+                format!("LLM_UNAVAILABLE: IRIS_GENERATE_CLASS_MODEL is {m}; set OPENAI_API_KEY")
+            }
+        }
+    }
+
+    /// [`unavailable_message`](Self::unavailable_message) for the model the environment names.
+    pub fn unavailable_message_from_env() -> String {
+        Self::unavailable_message(std::env::var("IRIS_GENERATE_CLASS_MODEL").ok().as_deref())
+    }
+
     /// Returns `true` if the model should use the Anthropic API path.
     ///
     /// Matches both direct Anthropic model names (`claude-*`) and Bedrock cross-region
