@@ -6429,7 +6429,7 @@ impl IrisTools {
     }
 
     #[tool(
-        description = "Generate an ObjectScript class from a natural language description, store it and compile it (the compile-time gate, stored-include and superclass checks of iris_doc put with compile apply; a refusal is an error result). Requires IRIS_GENERATE_CLASS_MODEL + OPENAI_API_KEY env vars. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
+        description = "Generate an ObjectScript class from a natural language description, store it and compile it (the compile-time gate, stored-include and superclass checks of iris_doc put with compile apply; a refusal is an error result). Requires IRIS_GENERATE_CLASS_MODEL, plus ANTHROPIC_API_KEY for a Claude model or OPENAI_API_KEY for any other. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
         output_schema = output_schemas::oneof_output_schema::<IrisGenerateClassResponse>()
     )]
     async fn iris_generate_class(
@@ -6528,7 +6528,7 @@ impl IrisTools {
     }
 
     #[tool(
-        description = "Generate a %UnitTest.TestCase for an existing ObjectScript class. Introspects the class first. Requires IRIS_GENERATE_CLASS_MODEL + OPENAI_API_KEY. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
+        description = "Generate a %UnitTest.TestCase for an existing ObjectScript class. Introspects the class first. Requires IRIS_GENERATE_CLASS_MODEL, plus ANTHROPIC_API_KEY for a Claude model or OPENAI_API_KEY for any other. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
         output_schema = output_schemas::oneof_output_schema::<IrisGenerateTestResponse>()
     )]
     async fn iris_generate_test(

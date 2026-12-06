@@ -207,6 +207,35 @@ async fn a_claude_model_without_its_key_is_told_to_set_anthropic_api_key() {
     }
 }
 
+/// The tool descriptions say what the message says: which key goes with which model. They used
+/// to read "Requires IRIS_GENERATE_CLASS_MODEL + OPENAI_API_KEY", so an agent reading
+/// `tools/list` for a Claude model set a key `from_env` never reads.
+#[test]
+fn the_generate_tool_descriptions_name_the_key_for_each_provider() {
+    let rig = rig_with("", Toolset::Merged, &[]);
+    let catalogue = rig.tools.tool_catalogue();
+    for tool in ["iris_generate_class", "iris_generate_test"] {
+        let d = catalogue
+            .iter()
+            .find(|e| e.name == tool)
+            .unwrap_or_else(|| panic!("{tool} is not listed"))
+            .description
+            .clone()
+            .unwrap_or_default();
+        for name in [
+            "IRIS_GENERATE_CLASS_MODEL",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+        ] {
+            assert!(d.contains(name), "{tool}: {name} missing from {d}");
+        }
+        assert!(
+            !d.contains("+ OPENAI_API_KEY"),
+            "{tool}: still names one key for every model: {d}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_text_with_no_class_name_is_invalid_output_and_stores_nothing() {
     let llm = stub_llm("Class {\n}\n").await;
