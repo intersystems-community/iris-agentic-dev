@@ -26,7 +26,16 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 0
 fi
 
-INPUT=$(cat /dev/stdin 2>/dev/null || echo "{}")
+# Plain cat reads fd 0 itself. `cat /dev/stdin` opens a path, which fails
+# on Linux (ENXIO) when the input arrives over a UNIX socket.
+# A read failure is reported, not replaced by an empty input, which would
+# also hide stop_hook_active (exit 1: Claude Code shows it as a hook error
+# and goes on).
+if ! INPUT=$(cat); then
+    echo "gates: format-changed: cannot read the hook input, not formatting" \
+        "(run /speckit.gates.doctor)" >&2
+    exit 1
+fi
 
 STOP_ACTIVE=$(echo "$INPUT" | jq -r '.stop_hook_active // "false"' 2>/dev/null || echo "false")
 if [[ "$STOP_ACTIVE" == "true" ]]; then

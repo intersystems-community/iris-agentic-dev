@@ -18,9 +18,10 @@
 # them, so no command the run starts (gate commands, accept blocks, the
 # covering script, a nested verify.sh) inherits them. Without init, or with
 # neither variable set, every function here is a no-op. Each line is one
-# printf append, so a reader never sees half a line. A file that cannot be
-# written is dropped for the rest of the run with one warning; no gate
-# outcome changes (FR-016). Callers pass names, results and fixed reasons
+# printf append, so a reader never sees half a line. gates_timeline_init
+# creates each file's directory and the file; one that cannot be written,
+# then or later, is dropped for the rest of the run with one warning; no
+# gate outcome changes (FR-016). Callers pass names, results and fixed reasons
 # only, never command output (FR-015). Pure bash 3.2 (no printf %(...)T).
 
 # shellcheck disable=SC2034   # library file
@@ -32,6 +33,30 @@ gates_timeline_init() { # <boundary>
     GATES_PG_FILE="${GATES_PROGRESS:-}"
     GATES_TL_BOUNDARY="${1:-unspecified}"
     unset GATES_TIMELINE GATES_PROGRESS
+    # A file whose directory is created later in the run (a reports/
+    # directory a gate writes) would lose every line before it: create the
+    # directory now, and say now when the file still cannot be written.
+    if ! gates_timeline_open "$GATES_TL_FILE"; then
+        echo "gates: warning: cannot write $GATES_TL_FILE; no timeline lines this run" >&2
+        GATES_TL_FILE=""
+    fi
+    if ! gates_timeline_open "$GATES_PG_FILE"; then
+        echo "gates: warning: cannot write $GATES_PG_FILE; no progress lines this run" >&2
+        GATES_PG_FILE=""
+    fi
+    return 0
+}
+
+# Create <file>'s directory and the file itself (empty; an existing file
+# is left as it is); nonzero when it cannot be written. An empty name and
+# a /dev or /proc path need neither.
+gates_timeline_open() { # <file>
+    case "$1" in
+        "" | /dev/* | /proc/*) return 0 ;;
+    esac
+    local dir
+    dir="$(dirname -- "$1")"
+    { mkdir -p -- "$dir" && : >>"$1"; } 2>/dev/null
 }
 
 # Append <text> and a newline to <file>; nonzero when it cannot be written.

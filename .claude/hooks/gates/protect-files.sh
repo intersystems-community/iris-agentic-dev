@@ -70,7 +70,9 @@ sed() { LC_ALL=C command sed "$@"; }
 tr() { LC_ALL=C command tr "$@"; }
 grep() { LC_ALL=C command grep "$@"; }
 
-INPUT=$(cat /dev/stdin)
+# Plain cat reads fd 0 itself. `cat /dev/stdin` opens a path, which fails
+# on Linux (ENXIO) when the input arrives over a UNIX socket.
+INPUT=$(cat)
 DEGRADED=""
 if command -v jq >/dev/null 2>&1 && printf '%s' "$INPUT" | jq -e . >/dev/null 2>&1; then
     FILE_PATH=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // empty')
@@ -458,7 +460,13 @@ if compgen -G "$LROOT/.specify/gates/hooks.local.d/protect-files/*.sh" >/dev/nul
     fi
     # shellcheck source=/dev/null disable=SC1090
     source "$LLIB"
-    if ! GATES_LOCAL_STDIN="$INPUT" gates_run_local "$LROOT" protect-files; then
+    LOCAL_RC=0
+    GATES_LOCAL_STDIN="$INPUT" gates_run_local "$LROOT" protect-files || LOCAL_RC=$?
+    if [[ "$LOCAL_RC" -eq 2 ]]; then
+        # No rule refused, but one gave no result in time: a question,
+        # not a refusal (the time says nothing on a loaded machine).
+        ask "$GATES_LOCAL_MSG"
+    elif [[ "$LOCAL_RC" -ne 0 ]]; then
         echo "BLOCKED: $GATES_LOCAL_MSG" >&2
         echo "File: $FILE_PATH" >&2
         exit 2
