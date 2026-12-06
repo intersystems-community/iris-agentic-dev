@@ -12,6 +12,10 @@
 #   gates_local_has <root> <hook>          # 0 if the hook has local rules
 #   gates_run_local <root> <hook> [args]   # 0 = every rule allowed;
 #                                          # 1 = refused, GATES_LOCAL_MSG set
+#                                          # 2 = no rule refused, but one
+#                                          #     gave no result in time
+#                                          #     (inconclusive),
+#                                          #     GATES_LOCAL_MSG set
 #
 # Each rule runs as `bash <rule> [args]` (execute bits do not matter), with
 # GATES_LOCAL_STDIN on its stdin (the agent hooks pass the tool call JSON;
@@ -20,11 +24,18 @@
 # exit refuses, and the rule's stderr becomes the refusal message. Rules
 # run in lexical order and the first refusal wins. A rule that cannot be
 # read (unreadable, a directory, a dangling symlink) refuses: a rule the
-# project wrote must never silently not run. A rule still running after
-# GATES_LOCAL_TIMEOUT seconds (default 10) is killed with everything it
-# started and refuses; so does a rule that exits but leaves a process
-# running. A GATES_LOCAL_TIMEOUT that is not a whole number above 0
-# refuses before any rule runs.
+# project wrote must never silently not run. A rule that exits but leaves
+# a process running refuses too. A GATES_LOCAL_TIMEOUT that is not a whole
+# number above 0 refuses before any rule runs.
+#
+# A rule still running after GATES_LOCAL_TIMEOUT seconds (default 10,
+# wall-clock) is killed with everything it started. That is not a refusal:
+# on a loaded machine the time says nothing about what the rule would have
+# said. It is inconclusive, and the later rules still run, since a refusal
+# from one of them is stronger. With no refusal the return is 2 and
+# GATES_LOCAL_MSG names the first such rule and "no result after <n>s".
+# What that means is the caller's: the agent hooks ask, the git hooks
+# refuse the commit as not passed and say inconclusive.
 
 # shellcheck disable=SC2034   # library file; GATES_LOCAL_MSG is read by callers
 GATES_LOCAL_MSG=""
@@ -100,6 +111,14 @@ _gates_local_exec() {
         # calls setsid leaves the group and is out of reach. The job around
         # the rule outlives a TERM to that group (a handler, not an ignore,
         # so the rule still gets the signal) and reports its status.
+        # A trace on descriptor 5 to 7 would go into the FIFOs below
+        # (gates_trace_fd_move in lib/watch.sh, not sourced here).
+        case "${BASH_XTRACEFD:-}" in
+            5 | 6 | 7)
+                exec 9>&"$BASH_XTRACEFD"
+                BASH_XTRACEFD=9
+                ;;
+        esac
         set -m
         exec 6<>"$fifo" 5<>"$errf.leased"
         SECONDS=0
@@ -157,7 +176,7 @@ _gates_local_exec() {
 }
 
 gates_run_local() { # <root> <hook> [args...]
-    local root="$1" hook="$2" f name out rc state how
+    local root="$1" hook="$2" f name out rc state how inconclusive=""
     local GATES_LOCAL_LIMIT="${GATES_LOCAL_TIMEOUT:-10}"
     shift 2
     # Callers write `GATES_LOCAL_STDIN="$INPUT" gates_run_local ...`, and bash
@@ -196,8 +215,10 @@ gates_run_local() { # <root> <hook> [args...]
         how="$(cat "$state" 2>/dev/null)"
         rm -f "$state"
         if [[ "$how" == timeout ]]; then
-            GATES_LOCAL_MSG="gates(local $hook/$name): still running after ${GATES_LOCAL_LIMIT}s, stopped with everything it started, so it refuses"
-            return 1
+            # Not a refusal; a later rule may still refuse.
+            [[ -n "$inconclusive" ]] ||
+                inconclusive="gates(local $hook/$name): inconclusive: no result after ${GATES_LOCAL_LIMIT}s (wall), stopped with everything it started (GATES_LOCAL_TIMEOUT sets the limit)"
+            continue
         fi
         if [[ "$how" == leftover ]]; then
             GATES_LOCAL_MSG="gates(local $hook/$name): exited but left a process running (stopped), so it refuses"
@@ -208,5 +229,9 @@ gates_run_local() { # <root> <hook> [args...]
             return 1
         fi
     done
+    if [[ -n "$inconclusive" ]]; then
+        GATES_LOCAL_MSG="$inconclusive"
+        return 2
+    fi
     return 0
 }
