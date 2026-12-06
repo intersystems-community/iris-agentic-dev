@@ -600,3 +600,155 @@ Do $System.OBJ.Delete("{VERDICT_PROD}","-d")"#
         "only the status text, not the marker or the log lines: {missing}"
     );
 }
+
+// ── iris_production_item enable/disable/set_settings: the same marker (#211) ─────
+
+const ITEM_PROD: &str = "IadVerdict211.ItemProd";
+const ITEM_NAME: &str = "IadVerdict211.Op";
+
+/// `iris_production_item` enable, disable and set_settings call `UpdateProduction` as well, so on
+/// 2026.3 they met the same progress lines ahead of the verdict. Each must report success for a
+/// change that happened, the change must be in the production, and a missing item must still be
+/// `ITEM_NOT_FOUND` naming the item.
+#[tokio::test]
+#[ignore]
+async fn live_production_item_enable_settings_disable_report_success() {
+    use iris_agentic_dev_core::tools::interop::{
+        interop_production_item_impl, interop_production_start_impl, interop_production_stop_impl,
+        ProductionItemParams, ProductionNameParams, ProductionStopParams,
+    };
+
+    let Some((conn, client)) = make_conn() else {
+        panic!("IRIS_HOST unset; set IRIS_HOST=localhost IRIS_WEB_PORT=52780");
+    };
+    let setup = format!(
+        r#"Do ##class(Ens.Director).StopProduction(10,1)
+Do ##class(Ens.Director).CleanProduction()
+Do $System.OBJ.Delete("{ITEM_PROD}","-d")
+Set cd=##class(%Dictionary.ClassDefinition).%New("{ITEM_PROD}")
+Set cd.Super="Ens.Production"
+Set xd=##class(%Dictionary.XDataDefinition).%New()
+Set xd.Name="ProductionDefinition"
+Do xd.Data.Write("<Production Name=""{ITEM_PROD}""><Item Name=""{ITEM_NAME}"" ClassName=""EnsLib.File.PassthroughOperation"" PoolSize=""1"" Enabled=""false""></Item></Production>")
+Do cd.XDatas.Insert(xd)
+Set sc=cd.%Save() If 'sc {{ Write "save failed: ",$System.Status.GetErrorText(sc) Quit }}
+Set sc=$System.OBJ.Compile("{ITEM_PROD}","-d") If 'sc {{ Write "compile failed: ",$System.Status.GetErrorText(sc) Quit }}
+Write "created""#
+    );
+    let out = conn
+        .execute_via_generator(&setup, "USER", &client)
+        .await
+        .expect("creating the production failed");
+    assert!(out.trim().ends_with("created"), "got {out:?}");
+
+    let item = |action: &str, item: &str, settings: &[(&str, &str)]| ProductionItemParams {
+        action: action.to_string(),
+        item: item.to_string(),
+        namespace: "USER".to_string(),
+        settings: settings
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    let enabled_now = || async {
+        conn.execute_via_generator(
+            &format!(
+                r#"Set tProd=##class(Ens.Config.Production).%OpenId("{ITEM_PROD}")
+Write tProd.FindItemByConfigName("{ITEM_NAME}").Enabled"#
+            ),
+            "USER",
+            &client,
+        )
+        .await
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+    };
+
+    let start = parse_json(
+        interop_production_start_impl(
+            Some(&conn),
+            ProductionNameParams {
+                production: Some(ITEM_PROD.to_string()),
+                namespace: "USER".to_string(),
+            },
+        )
+        .await
+        .expect("start"),
+    );
+    let enable = parse_json(
+        interop_production_item_impl(Some(&conn), item("enable", ITEM_NAME, &[]))
+            .await
+            .expect("enable"),
+    );
+    let after_enable = enabled_now().await;
+    let set = parse_json(
+        interop_production_item_impl(
+            Some(&conn),
+            item("set_settings", ITEM_NAME, &[("FilePath", "/tmp/iad211/")]),
+        )
+        .await
+        .expect("set_settings"),
+    );
+    let got = parse_json(
+        interop_production_item_impl(Some(&conn), item("get_settings", ITEM_NAME, &[]))
+            .await
+            .expect("get_settings"),
+    );
+    let disable = parse_json(
+        interop_production_item_impl(Some(&conn), item("disable", ITEM_NAME, &[]))
+            .await
+            .expect("disable"),
+    );
+    let after_disable = enabled_now().await;
+    let missing = parse_json(
+        interop_production_item_impl(Some(&conn), item("enable", "IadVerdict211.NoSuch", &[]))
+            .await
+            .expect("enable missing"),
+    );
+    let stop: ProductionStopParams =
+        serde_json::from_value(serde_json::json!({"namespace": "USER"})).expect("stop params");
+    let _ = interop_production_stop_impl(Some(&conn), stop).await;
+    let _ = conn
+        .execute_via_generator(
+            &format!(
+                r#"Do ##class(Ens.Director).StopProduction(10,1)
+Do $System.OBJ.Delete("{ITEM_PROD}","-d")"#
+            ),
+            "USER",
+            &client,
+        )
+        .await;
+
+    assert_eq!(start["success"].as_bool(), Some(true), "start: {start}");
+    assert_eq!(enable["success"].as_bool(), Some(true), "enable: {enable}");
+    assert_eq!(enable["enabled"].as_bool(), Some(true), "enable: {enable}");
+    assert_eq!(
+        after_enable, "1",
+        "the item must be enabled in the production"
+    );
+    assert_eq!(set["success"].as_bool(), Some(true), "set_settings: {set}");
+    assert_eq!(
+        got["settings"]["FilePath"].as_str(),
+        Some("/tmp/iad211/"),
+        "the setting must be stored: {got}"
+    );
+    assert_eq!(
+        disable["success"].as_bool(),
+        Some(true),
+        "disable: {disable}"
+    );
+    assert_eq!(
+        after_disable, "0",
+        "the item must be disabled in the production"
+    );
+    assert_eq!(
+        missing["error_code"].as_str(),
+        Some("ITEM_NOT_FOUND"),
+        "missing: {missing}"
+    );
+    assert_eq!(
+        missing["error"].as_str(),
+        Some("Item not found: IadVerdict211.NoSuch"),
+        "missing: {missing}"
+    );
+}
