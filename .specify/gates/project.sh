@@ -694,6 +694,15 @@ if [[ "$SKIPCANARY" -eq 0 ]]; then
     say "running the canary suite (every gate must block a planted violation):"
     if ! (cd "$ROOT" && CLAUDE_PROJECT_DIR="$ROOT" bash .specify/gates/canary.sh); then
         say "FAILED: a canary was accepted or could not run; see above. Run /speckit.gates.doctor." >&2
+        # A new clone or linked worktree has the project's files but not
+        # its tool install, so a canary for a tool the policy enables
+        # fails: name the step, or this reads like a broken upgrade.
+        if [[ -f "$ROOT/package.json" && ! -d "$ROOT/node_modules" ]]; then
+            say "  this checkout has a package.json but no node_modules: install the toolchain here (npm ci), then run this again." >&2
+        fi
+        if [[ -f "$ROOT/uv.lock" && ! -d "$ROOT/.venv" ]]; then
+            say "  this checkout has a uv.lock but no .venv: install the toolchain here (uv sync), then run this again." >&2
+        fi
         RC=1
     fi
 fi
