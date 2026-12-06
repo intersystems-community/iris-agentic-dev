@@ -448,7 +448,7 @@ fn every_documented_error_code_is_emitted_by_the_binary() {
                 continue;
             }
             checked.insert(tok.to_string());
-            if !emits_code(&src, tok) {
+            if !emits_code(src, tok) {
                 missing.entry(tok.to_string()).or_default().push(line.at());
             }
         }

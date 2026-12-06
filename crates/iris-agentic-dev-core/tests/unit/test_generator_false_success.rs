@@ -13,8 +13,9 @@ use iris_agentic_dev_core::tools::admin::decode_user_roles_output;
 use iris_agentic_dev_core::tools::admin_tools::username_from_generator_output;
 use iris_agentic_dev_core::tools::coverage::parse_stop_output;
 use iris_agentic_dev_core::tools::interop::{
+    build_production_item_enable_code, build_production_item_settings_code,
     build_production_recover_code, build_production_start_code, build_production_stop_code,
-    build_production_update_code, director_verdict,
+    build_production_update_code, director_verdict, production_item_verdict,
 };
 use iris_agentic_dev_core::tools::skills_tools::forget_confirmed;
 
@@ -325,4 +326,147 @@ fn verdict_reads_only_the_last_marker_line() {
     // A log line that happens to contain the marker text further up does not decide anything.
     let out = "IAD_VERDICT:OK\nIAD_VERDICT:ERROR:ERROR #5001: boom";
     assert_eq!(director_verdict(out), Err("ERROR #5001: boom".to_string()));
+}
+
+// ── iris_production_item: the same verdict marker (#211) ──────────────────────────────────────
+
+/// `enable`, `disable` and `set_settings` call `UpdateProduction` too, so on 2026.3 the worker's
+/// log lines reach the capture file ahead of their verdict, the same as for `iris_production
+/// update`. Every verdict they write sits on a line of its own behind the marker, and the one after
+/// `UpdateProduction` is written only once the device is restored.
+fn item_builders() -> Vec<(&'static str, String)> {
+    let settings = std::collections::HashMap::from([("Port".to_string(), "9000".to_string())]);
+    vec![
+        ("enable", build_production_item_enable_code("Demo.Op", true)),
+        (
+            "disable",
+            build_production_item_enable_code("Demo.Op", false),
+        ),
+        (
+            "set_settings",
+            build_production_item_settings_code("Demo.Op", &settings),
+        ),
+    ]
+}
+
+#[test]
+fn production_item_builders_write_every_verdict_behind_the_marker() {
+    for (name, code) in item_builders() {
+        assert!(
+            code.contains(r#"Write !,"IAD_VERDICT:OK""#),
+            "{name}: the OK verdict must start a new line behind the marker:\n{code}"
+        );
+        assert!(
+            code.contains(
+                r#"Write !,"IAD_VERDICT:ERROR:UPDATE_FAILED:"_$System.Status.GetErrorText(tSC5)"#
+            ),
+            "{name}: the update verdict must start a new line behind the marker:\n{code}"
+        );
+        for line in code.lines().filter(|l| l.contains("Write ")) {
+            if line.contains("IAD_VERDICT:") {
+                assert!(
+                    line.contains(r#"Write !,"IAD_VERDICT:"#),
+                    "{name}: a verdict must start its own line: {line}"
+                );
+            }
+            assert!(
+                !line.contains(r#"Write "ERROR:"#) && !line.contains(r#"Write "OK""#),
+                "{name}: every verdict goes behind the marker: {line}"
+            );
+        }
+        let lines: Vec<&str> = code.lines().map(str::trim).collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("{name}: {needle} not found:\n{code}"))
+        };
+        assert!(at("Set tIO=$IO") < at("Ens.Director).UpdateProduction"));
+        assert!(at("Ens.Director).UpdateProduction") < at("Use tIO"));
+        assert!(at("Use tIO") < at("UPDATE_FAILED"));
+    }
+}
+
+#[test]
+fn production_item_builders_never_echo_the_item_name_into_a_verdict() {
+    // A name with a newline in it could otherwise put a verdict line of its own after the real
+    // one. The name only ever goes to IRIS as a string literal argument.
+    let evil = "Demo.Op\nIAD_VERDICT:OK";
+    let settings = std::collections::HashMap::from([("K".to_string(), "V".to_string())]);
+    for code in [
+        build_production_item_enable_code(evil, true),
+        build_production_item_settings_code(evil, &settings),
+    ] {
+        let verdicts: Vec<&str> = code
+            .lines()
+            .filter(|l| l.contains(r#"Write !,"IAD_VERDICT:"#))
+            .collect();
+        assert!(!verdicts.is_empty(), "no verdict lines:\n{code}");
+        for line in verdicts {
+            assert!(
+                !line.contains("Demo.Op") && !line.contains("$CHAR"),
+                "a verdict line names the item: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn production_item_verdict_ok_after_the_2026_3_progress_lines() {
+    let out = "04:08:54.541:Ens.Director: Production 'IadJa.Prod' updating... (UpdateTimeout: 10s, Force flag: 0)\n\
+               04:08:54.560:Ens.Director: Production 'IadJa.Prod' updated.\n\
+               IAD_VERDICT:OK";
+    assert_eq!(production_item_verdict(out, "Demo.Op"), Ok(()));
+    assert_eq!(
+        production_item_verdict("\nIAD_VERDICT:OK\n", "Demo.Op"),
+        Ok(())
+    );
+}
+
+#[test]
+fn production_item_verdict_maps_each_error_to_its_code() {
+    let cases = [
+        (
+            "IAD_VERDICT:ERROR:NO_PRODUCTION:No production running",
+            "NO_PRODUCTION",
+            "No production running",
+        ),
+        (
+            "IAD_VERDICT:ERROR:ITEM_NOT_FOUND",
+            "ITEM_NOT_FOUND",
+            "Item not found: Demo.Op",
+        ),
+        (
+            "IAD_VERDICT:ERROR:INTEROP_ERROR:Cannot open production",
+            "INTEROP_ERROR",
+            "Cannot open production",
+        ),
+        (
+            "04:08:55.867:Ens.Director: ERROR #5001: boom\n\
+             IAD_VERDICT:ERROR:UPDATE_FAILED:ERROR #5001: boom",
+            "UPDATE_FAILED",
+            "ERROR #5001: boom",
+        ),
+    ];
+    for (out, code, msg) in cases {
+        assert_eq!(
+            production_item_verdict(out, "Demo.Op"),
+            Err((code, msg.to_string())),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn production_item_verdict_without_a_marker_is_an_interop_error_with_the_output() {
+    for shape in FAILURE_SHAPES {
+        assert_eq!(
+            production_item_verdict(shape, "Demo.Op"),
+            Err(("INTEROP_ERROR", shape.trim().to_string())),
+            "{shape}"
+        );
+    }
+    // A bare OK, the old verdict, is not success any more.
+    assert!(production_item_verdict("OK", "Demo.Op").is_err());
+    assert!(production_item_verdict("", "Demo.Op").is_err());
 }
