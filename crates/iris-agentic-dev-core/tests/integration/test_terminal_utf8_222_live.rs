@@ -17,13 +17,14 @@ const GLOBAL: &str = "^IadT222";
 const USER: &str = "iadT222";
 
 /// The terminal path sends no credentials: `docker exec` runs as the container's OS user, and the
-/// service account is reached with the one-argument `Login`. So the connection carries none.
+/// service account is reached with the one-argument `Login`. The connection's password is never
+/// read here; it is taken from the environment only so that none is written down.
 fn conn() -> IrisConnection {
     IrisConnection::new(
         "http://127.0.0.1:1",
         "USER",
         "_SYSTEM",
-        "",
+        &std::env::var("IRIS_PASSWORD").unwrap_or_default(),
         DiscoverySource::ExplicitFlag,
     )
 }
