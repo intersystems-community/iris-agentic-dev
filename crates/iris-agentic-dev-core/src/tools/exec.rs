@@ -13,7 +13,8 @@
 //! - **Terminal (`docker exec`, SSH)**: `iris session` takes no user name under OS
 //!   authentication, so the first stdin line drops to the service account inside IRIS
 //!   ([`build_login_guard`]). It ends the process when the drop fails, and prints an `IAD-ID:`
-//!   marker that [`split_identity_marker`] reads back.
+//!   marker that [`split_identity_marker`] reads back. The same line first sets the terminal's
+//!   I/O table to UTF-8 ([`terminal_first_line`]).
 //! - **WebSocket terminal**: the service account's own credentials; `$USERNAME` is probed once
 //!   after the prompt.
 
@@ -244,6 +245,27 @@ pub const END_PROBE_LINE: &str = "Write \"IAD-END\",!";
 
 const ID_PREFIX: &str = "IAD-ID:";
 const END_PREFIX: &str = "IAD-END";
+
+/// What a terminal call runs before anything else: the terminal's I/O table set to UTF-8.
+///
+/// iad writes stdin and reads stdout as UTF-8, but `iris session` starts with the locale's default
+/// table, which is `RAW` under `enuw`. With `RAW`, each byte of a non-ASCII character in the code
+/// arrives as a character of its own, and a character above 255 in the output comes back as `?`
+/// (#222). Under `jpuw` the table is already `UTF8`, so this changes nothing there. It goes on the
+/// same line as the identity line, so the lines a terminal that wants a login reads as user name
+/// and password stay the ones they were.
+pub const TERMINAL_UTF8_IO: &str = "Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\")";
+
+/// The first stdin line of a terminal call: [`TERMINAL_UTF8_IO`], then [`build_login_guard`] for
+/// `login` or [`IDENTITY_PROBE_LINE`] without one. The table is set before the login, as the
+/// container's OS user.
+pub fn terminal_first_line(login: Option<&str>) -> String {
+    let identity = match login {
+        Some(user) => build_login_guard(user),
+        None => IDENTITY_PROBE_LINE.to_string(),
+    };
+    format!("{TERMINAL_UTF8_IO} {identity}")
+}
 
 /// The first stdin line of a terminal call that must run as `user`.
 ///

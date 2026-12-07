@@ -1321,7 +1321,8 @@ impl IrisConnection {
 
     /// Run `code` in an `iris session` in `target.container`, locally or through SSH.
     ///
-    /// The first stdin line names the identity: with `target.login` it drops to that account and
+    /// The first stdin line sets the terminal's I/O table to UTF-8 (`exec::TERMINAL_UTF8_IO`) and
+    /// names the identity: with `target.login` it drops to that account and
     /// halts when it cannot (`exec::build_login_guard`); without, it only prints `$USERNAME`. The
     /// answer is read back, the identity lines are taken out, and a guarded call whose output
     /// shows the login failed, the terminal wanted a password, or another user ran is an error
@@ -1385,11 +1386,8 @@ impl IrisConnection {
             })?;
 
         if let Some(mut stdin) = child.stdin.take() {
-            use crate::tools::exec::{build_login_guard, END_PROBE_LINE, IDENTITY_PROBE_LINE};
-            let first = match &target.login {
-                Some(user) => build_login_guard(user),
-                None => IDENTITY_PROBE_LINE.to_string(),
-            };
+            use crate::tools::exec::{terminal_first_line, END_PROBE_LINE};
+            let first = terminal_first_line(target.login.as_deref());
             let _ = stdin.write_all(format!("{first}{eol}").as_bytes()).await;
             let _ = stdin.write_all(code.as_bytes()).await;
             if target.login.is_some() {
