@@ -50,7 +50,18 @@ fn stored(container: &Container) -> String {
         .to_string()
 }
 
-async fn round_trip(container: &Container, login: Option<&str>) {
+/// What one call stored and the next wrote back: the stored value's length and code points, the
+/// `V=` line, and who the terminal said ran each call.
+struct Seen {
+    stored: String,
+    written: String,
+    ran_as: Vec<Option<String>>,
+}
+
+const STORED: &str = "4,26085,26412,35486,233";
+const WRITTEN: &str = "日本語é|日本語";
+
+async fn round_trip(container: &Container, login: Option<&str>) -> Seen {
     let c = conn();
     let t = target(container, login);
     container.session("USER", &format!("Kill {GLOBAL}"));
@@ -65,16 +76,8 @@ async fn round_trip(container: &Container, login: Option<&str>) {
         .await
         .expect("the set must run");
     assert!(out.text.contains("OK"), "{out:?}");
-    match login {
-        Some(user) => assert!(
-            out.ran_as
-                .as_deref()
-                .is_some_and(|u| u.eq_ignore_ascii_case(user)),
-            "{out:?}"
-        ),
-        None => assert!(out.ran_as.is_some(), "{out:?}"),
-    }
-    assert_eq!(stored(container), "4,26085,26412,35486,233");
+    let first = out.ran_as;
+    let stored = stored(container);
 
     // Out: characters above 127 come back as themselves, not `?` or U+FFFD.
     let out = c
@@ -85,20 +88,28 @@ async fn round_trip(container: &Container, login: Option<&str>) {
         )
         .await
         .expect("the write must run");
-    let v = out
+    let written = out
         .text
         .lines()
         .find_map(|l| l.trim().strip_prefix("V="))
-        .unwrap_or_else(|| panic!("no V= line in {:?}", out.text));
-    assert_eq!(v, "日本語é|日本語");
+        .unwrap_or_else(|| panic!("no V= line in {:?}", out.text))
+        .to_string();
 
     container.session("USER", &format!("Kill {GLOBAL}"));
+    Seen {
+        stored,
+        written,
+        ran_as: vec![first, out.ran_as],
+    }
 }
 
 #[tokio::test]
 #[ignore]
 async fn non_ascii_round_trips_on_the_terminal_without_a_service_account() {
-    round_trip(&Container::live(), None).await;
+    let seen = round_trip(&Container::live(), None).await;
+    assert_eq!(seen.stored, STORED);
+    assert_eq!(seen.written, WRITTEN);
+    assert!(seen.ran_as.iter().all(Option::is_some), "{:?}", seen.ran_as);
 }
 
 /// The table is set before the login guard drops to the service account; the drop must keep it.
@@ -120,5 +131,14 @@ async fn non_ascii_round_trips_on_the_terminal_as_the_service_account() {
         "%DB_USER:RW,%Development:U"
     };
     let _acct = Account::create(&container, USER, PW, resources);
-    round_trip(&container, Some(USER)).await;
+    let seen = round_trip(&container, Some(USER)).await;
+    assert_eq!(seen.stored, STORED);
+    assert_eq!(seen.written, WRITTEN);
+    assert!(
+        seen.ran_as
+            .iter()
+            .all(|u| u.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(USER))),
+        "{:?}",
+        seen.ran_as
+    );
 }
