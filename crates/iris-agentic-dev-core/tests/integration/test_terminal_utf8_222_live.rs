@@ -15,16 +15,26 @@ use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection, T
 
 const GLOBAL: &str = "^IadT222";
 const USER: &str = "iadT222";
-const PW: &str = "Pw222x";
 
+/// The terminal path sends no credentials: `docker exec` runs as the container's OS user, and the
+/// service account is reached with the one-argument `Login`. So the connection carries none.
 fn conn() -> IrisConnection {
     IrisConnection::new(
         "http://127.0.0.1:1",
         "USER",
         "_SYSTEM",
-        "SYS",
+        "",
         DiscoverySource::ExplicitFlag,
     )
+}
+
+/// A password for the scratch account, made per run. The test never logs in with it.
+fn scratch_password() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    format!("Iad{}x{nanos}", std::process::id())
 }
 
 fn target(container: &Container, login: Option<&str>) -> TerminalTarget {
@@ -130,7 +140,7 @@ async fn non_ascii_round_trips_on_the_terminal_as_the_service_account() {
     } else {
         "%DB_USER:RW,%Development:U"
     };
-    let _acct = Account::create(&container, USER, PW, resources);
+    let _acct = Account::create(&container, USER, &scratch_password(), resources);
     let seen = round_trip(&container, Some(USER)).await;
     assert_eq!(seen.stored, STORED);
     assert_eq!(seen.written, WRITTEN);
