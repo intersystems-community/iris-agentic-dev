@@ -2967,12 +2967,11 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-objectscript-routine"
-version = "1.11.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a53d34d831e47809dec43b07d4a4b1ba5192fd616160f9bff63b3a97b2f46719"
+checksum = "db4008f354ed90fcddcd6a00b493b00008b313b77e193c01196eee2180ee13e0"
 dependencies = [
  "cc",
- "tree-sitter",
  "tree-sitter-language",
 ]
 
