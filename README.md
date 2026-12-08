@@ -491,7 +491,8 @@ connection's `IRIS_CONTAINER`; give it a `container` to allow a docker fallback.
 **What the account needs.** The account has to reach `/api/atelier` and the terminal, and
 both check the `%Development` resource, so it needs `%Development:USE`. An account without it
 gets `SERVICE_ACCOUNT_HTTP_DENIED` over HTTP and `SERVICE_ACCOUNT_TERMINAL_DENIED` in a
-terminal. `%Development:USE` also opens the debugger and the rest of the Atelier API to that
+terminal. Some IRIS versions, 2026.3 among them, split `%Development` into narrower resources, and
+each path needs its own; see [connecting.md](docs/connecting.md#service-account-for-the-agents-code). `%Development:USE` also opens the debugger and the rest of the Atelier API to that
 account; what stops it editing code is database permission, so lay the databases out like this:
 
 1. Three databases: application code, application data and a scratch area.
@@ -499,8 +500,9 @@ account; what stops it editing code is database permission, so lay the databases
    whose globals database is the application data. Map the application's packages and
    routines into it from the code database (`Config.MapPackages`, `Config.MapRoutines`).
 3. Set each database's resource (`SYS.Database.ResourceName`; a new one is `%DB_%DEFAULT`).
-4. A role with `%Development:USE`, `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`,
-   and a user with that role and password authentication.
+4. A role with `%Development:USE` (where it is split, the per-path resources in
+   connecting.md), `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a user with that
+   role and password authentication.
 
 The compiler writes to the default routines database, so a namespace whose default is
 read-only cannot compile the class iad generates (`ERROR #302`), however `IrisDevTmp` is

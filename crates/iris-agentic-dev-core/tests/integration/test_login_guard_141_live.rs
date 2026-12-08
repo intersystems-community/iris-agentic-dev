@@ -18,6 +18,23 @@ const PW: &str = "Pw141L02x";
 /// the session ends with `Access Denied`.
 const RESOURCES: &str = "%DB_USER:R,%Development:U";
 
+/// [`RESOURCES`], plus `%Development_Shell:U` where IRIS splits `%Development` (2026.3 does), since
+/// the terminal there checks that resource instead (#224). An instance without the split refuses a
+/// role naming it, so it gets [`RESOURCES`] unchanged.
+fn resources(container: &Container) -> String {
+    let split = container
+        .session(
+            "%SYS",
+            "Write \"EX=\",##class(Security.Resources).Exists(\"%Development_Shell\"),!",
+        )
+        .contains("EX=1");
+    if split {
+        format!("{RESOURCES},%Development_Shell:U")
+    } else {
+        RESOURCES.to_string()
+    }
+}
+
 fn conn() -> IrisConnection {
     IrisConnection::new(
         "http://127.0.0.1:1",
@@ -40,7 +57,7 @@ fn target(container: &Container, login: Option<&str>) -> TerminalTarget {
 /// The guard on `container`, which must be running. `optional` containers (the AI Hub build) are
 /// measured when present and named in the output when not.
 async fn check_guard(container: &Container) -> String {
-    let acct = Account::create(container, USER, PW, RESOURCES);
+    let acct = Account::create(container, USER, PW, &resources(container));
     let c = conn();
 
     // 1. Who runs, with which roles.
