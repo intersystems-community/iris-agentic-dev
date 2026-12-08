@@ -319,15 +319,23 @@ fn udl_storage_regions(content: &str) -> Vec<&str> {
     // and one with `Storage` after another member on the same line, or a newline between the keyword and
     // its name, so a line anchor and a spaces-only gap hid the whole block from this reader (measured on `iris-dev-iris`, 2026.2). A word like `storage` in a
     // comment or a string reads a block that is not one, which is the safe side.
+    //
+    // The header is tried at every occurrence of the keyword, not only where the last match
+    // ended. A decoy `storage x /*` in a string or a comment opens a match whose comment branch
+    // can run on to a later `*/ {` and take the real block inside it; a non-overlapping search
+    // never read that block again (round 7).
+    static KEYWORD: OnceLock<Regex> = OnceLock::new();
+    let keyword = regex(&KEYWORD, r"(?i)\bstorage\b");
     let header = regex(
         &HEADER,
-        r"(?i)\bstorage\s+[^\s{]+[^\r\n{]*(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*\{",
+        r"(?i)\Astorage(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)+[^\s{/]+[^\r\n{]*(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*\{",
     );
-    header
+    keyword
         .find_iter(content)
-        .map(|m| {
-            let body = &content[m.end()..];
-            &body[..udl_block_end(body)]
+        .filter_map(|k| {
+            let from_keyword = &content[k.start()..];
+            let body = &from_keyword[header.find(from_keyword)?.end()..];
+            Some(&body[..udl_block_end(body)])
         })
         .collect()
 }

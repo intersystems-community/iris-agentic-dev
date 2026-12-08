@@ -341,3 +341,42 @@ fn an_alias_sends_its_service_credentials_to_the_defaults_endpoint() {
     assert_eq!(alias.member.service_password, None);
     assert_eq!(alias.member.container, None);
 }
+
+// Round 7: the alias is built from the default, not patched field by field. Each field the default
+// carries for running code comes with it: the note that the operator's credentials were withheld
+// (or the service password went to a host a project file chose), the SSH strictness, and a
+// container the default's own file named. Only the entry's login and namespace stay its own.
+#[test]
+fn an_alias_carries_every_execution_field_of_the_default() {
+    use iris_agentic_dev_core::tools::target::as_alias_of_default;
+    let env = EnvGuard::clean();
+    let mut default = default_conn();
+    default.credentials_withheld = Some("withheld: a project file chose the host".to_string());
+    default.ssh_host = Some("ops-host".to_string());
+    default.member.ssh_strict = true;
+    default.member.container = Some("file-iris".to_string());
+    let mut entry = alias_entry();
+    entry.namespace = "APP".to_string();
+    let alias = as_alias_of_default(Arc::new(entry), &default);
+    assert_eq!(
+        alias.credentials_withheld.as_deref(),
+        Some("withheld: a project file chose the host"),
+        "the default's withheld note must reach the alias, or the service password goes to the host"
+    );
+    assert!(
+        alias.member.ssh_strict,
+        "ssh_strict must come from the default"
+    );
+    assert_eq!(alias.ssh_host.as_deref(), Some("ops-host"));
+    assert_eq!(alias.default_container().as_deref(), Some("file-iris"));
+    assert_eq!(alias.base_url, "http://127.0.0.1:1");
+    assert_eq!(alias.member.service_username, None);
+    assert_eq!(alias.member.service_password, None);
+    assert!(!alias.member.named_member);
+    assert_eq!(
+        alias.username, "_SYSTEM",
+        "the entry's own login stays its own"
+    );
+    assert_eq!(alias.namespace, "APP");
+    drop(env);
+}

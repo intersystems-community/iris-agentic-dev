@@ -263,3 +263,52 @@ fn the_twin_of_every_vector_class_passes() {
         assert!(!refused(doc, &text), "{label} was refused");
     }
 }
+
+// Round 7: a decoy `storage <name> /*` in text IRIS ignores (a string, a `///` or `//` comment)
+// used to open a header match whose comment branch ran on to a later `*/ {` and swallowed the real
+// block, which the non-overlapping search then never read.
+#[test]
+fn a_decoy_storage_word_does_not_hide_the_real_block() {
+    let real = "Storage S\n{\n<SQLMap name=\"M\">\n<Global>^ROUTINE</Global>\n<Type>data</Type>\n</SQLMap>\n<Type>%Storage.SQL</Type>\n}";
+    let cls = "IadSec.P.cls";
+    let mut holes = Vec::new();
+    for (label, before, after) in [
+        (
+            "parameter strings",
+            "Parameter A = \"storage x /*\";",
+            "Parameter Z = \"*/{\";",
+        ),
+        ("doc comments", "/// storage x /*", "/// */ {"),
+        ("line comments", "// storage x /*", "// */ {"),
+        (
+            "doc comment then string",
+            "/// storage x /*",
+            "Parameter Z = \"*/{\";",
+        ),
+        (
+            "one line",
+            "Parameter A = \"storage x /*\"; ",
+            " Parameter Z = \"*/{\";",
+        ),
+    ] {
+        let text = class_with(&format!("{before}\n{real}\n{after}"));
+        if !refused(cls, &text) {
+            holes.push(label);
+        }
+    }
+    assert!(
+        holes.is_empty(),
+        "a decoy hid the real Storage block: {holes:?}"
+    );
+}
+
+#[test]
+fn a_comment_between_storage_and_its_name_is_still_read() {
+    let cls = "IadSec.P.cls";
+    for header in ["Storage /* c */ S", "Storage // c\nS", "Storage\n/// c\nS"] {
+        let text = class_with(&format!(
+            "{header}\n{{\n<SQLMap name=\"M\">\n<Global>^ROUTINE</Global>\n</SQLMap>\n<Type>%Storage.SQL</Type>\n}}"
+        ));
+        assert!(refused(cls, &text), "not refused: {header:?}");
+    }
+}

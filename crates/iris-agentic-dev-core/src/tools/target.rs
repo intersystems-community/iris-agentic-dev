@@ -385,8 +385,8 @@ pub fn as_named_member(conn: Arc<IrisConnection>, member: bool) -> Arc<IrisConne
     Arc::new(owned)
 }
 
-/// A server entry at the default connection's address, as a call runs it: the default's endpoint,
-/// TLS setting and SSH host, and no container of its own.
+/// A server entry at the default connection's address, as a call runs it: the default connection
+/// with the entry's login and namespace, and nothing else of the entry's.
 ///
 /// An alias is the default instance under another name, so it takes the default's account
 /// ([`decide_identity`]) and runs in the default's container only. An entry's own `container` was
@@ -398,13 +398,14 @@ pub fn as_alias_of_default(
     conn: Arc<IrisConnection>,
     default: &IrisConnection,
 ) -> Arc<IrisConnection> {
-    let mut owned = (*conn).clone();
-    owned.base_url = default.base_url.clone();
-    owned.tls = default.tls;
-    owned.ssh_host = default.ssh_host.clone();
-    owned.member.container = None;
-    owned.member.service_username = None;
-    owned.member.service_password = None;
+    // Built from the default, not patched one field at a time: every field that decides where and
+    // as whom code runs (endpoint, TLS, SSH host and strictness, container, the withheld-credentials
+    // note, the expected user) is the default's. Only the entry's login and namespace stay its own,
+    // and IRIS checks that login on every call.
+    let mut owned = default.clone();
+    owned.username = conn.username.clone();
+    owned.password = conn.password.clone();
+    owned.namespace = conn.namespace.clone();
     Arc::new(owned)
 }
 
@@ -485,25 +486,19 @@ pub fn resolve_role(
     operator.sort_by_key(|(n, _)| (*n).clone());
     project.sort_by_key(|(n, _)| (*n).clone());
 
-    let found = if snap.trust().is_trusted() {
-        operator.extend(project);
-        classify(&operator)
-    } else {
-        // A project file the operator has not trusted. Its instance block has the default role,
-        // `workbench`, so one at the operator's host with a namespace used to outrank the
-        // operator's own `subject` entry (which has none) and open the role gate, with nothing
-        // set aside, because it names no role. An instance the operator declared decides; the
-        // project's can only tighten it (`subject`). Where the operator names nothing for this
-        // server, the project's own classification stands.
-        match (classify(&operator), classify(&project)) {
-            (Some(o), Some(p))
-                if p.0 == ConnectionRole::Subject && o.0 != ConnectionRole::Subject =>
-            {
-                Some(p)
-            }
-            (Some(o), _) => Some(o),
-            (None, p) => p,
+    // A project instance block has the default role, `workbench`, so one at the operator's host
+    // with a namespace used to outrank the operator's own `subject` entry (which has none) and open
+    // the role gate, with nothing set aside, because it names no role. Trust does not change that:
+    // it records `role` only where the file writes one, so a trusted file could add such a block
+    // without its trust lapsing (round 7). An instance the operator declared decides; the
+    // project's can only tighten it (`subject`). Where the operator names nothing for this
+    // server, the project's own classification stands.
+    let found = match (classify(&operator), classify(&project)) {
+        (Some(o), Some(p)) if p.0 == ConnectionRole::Subject && o.0 != ConnectionRole::Subject => {
+            Some(p)
         }
+        (Some(o), _) => Some(o),
+        (None, p) => p,
     };
     found.unwrap_or((ConnectionRole::Workbench, String::new()))
 }
@@ -1631,7 +1626,16 @@ impl IrisTools {
         let (mut role, instance) = if snap.fleet.mode.as_deref() == Some("operate")
             && snap.fleet.instance.contains_key(name)
         {
-            (effective.role.value, name.to_string())
+            // The name's own role, unless the address belongs to a subject server: an instance
+            // with no `role` (so `workbench`) declared at a subject's address would otherwise
+            // open the role gate for that server by name (round 7).
+            let by_address = resolve_role(snap, Some(&conn), &namespace).0;
+            let role = if by_address == ConnectionRole::Subject {
+                ConnectionRole::Subject
+            } else {
+                effective.role.value
+            };
+            (role, name.to_string())
         } else {
             resolve_role(snap, Some(&conn), &namespace)
         };

@@ -86,3 +86,39 @@ fn the_coverage_stop_report_and_check_run_as_the_service_account_too() {
         );
     }
 }
+
+// Round 7: trust records an instance's `role` only when the file writes one, so a trusted file
+// could add an `[instance.*]` with a namespace and no role, which defaults to `workbench`, without
+// its trust lapsing. The operator's own declaration decides on a trusted file too; a project block
+// can only tighten it.
+#[test]
+fn a_trusted_project_instance_with_no_role_cannot_outrank_the_operators_subject() {
+    use iris_agentic_dev_core::iris::config_sources::loosening_settings;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (home, proj) = (root.join("home"), root.join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    let project = "write_tools_enabled = true\n[instance.zz]\nhost = \"10.0.0.5\"\nweb_port = 52773\nnamespace = \"USER\"\n";
+    let ws = proj.join(CONFIG_FILE_NAME);
+    std::fs::write(&ws, project).unwrap();
+    let table: toml::Table = project.parse().unwrap();
+    std::fs::write(
+        home.join(CONFIG_FILE_NAME),
+        format!(
+            "{OPERATOR_SUBJECT}[[trust]]\npath = {:?}\nformat = 1\nsettings = {:?}\n",
+            ws.to_string_lossy(),
+            loosening_settings(&table)
+        ),
+    )
+    .unwrap();
+    let snap = ConfigSnapshot::load(&LoadInputs {
+        cwd: proj,
+        home: Some(home),
+        ..Default::default()
+    });
+    assert!(snap.trust().is_trusted(), "{:?}", snap.trust());
+    let (role, key) = resolve_role(&snap, Some(&conn()), "USER");
+    assert_eq!(role, ConnectionRole::Subject, "classified by {key:?}");
+    assert_eq!(key, "prod");
+}

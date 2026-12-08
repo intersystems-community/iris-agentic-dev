@@ -300,3 +300,42 @@ async fn a_call_that_cannot_build_its_client_errors() {
         );
     }
 }
+
+// Round 7: a call that names a declared instance took that instance's own role, so a trusted
+// project's instance with no `role` (the default, `workbench`) at a subject server's address opened
+// the role gate for that server by name. The role is now the stricter of the name's and the
+// address's.
+const ZZ_OPERATOR: &str = r#"
+mode = "operate"
+
+[instance.prod]
+host = "127.0.0.1"
+web_port = 1
+role = "subject"
+"#;
+
+/// A trusted project's own instance at `prod`'s address, with a namespace and no `role`, and its
+/// write gate open.
+const ZZ_PROJECT: &str = r#"
+[instance.zz]
+host = "127.0.0.1"
+web_port = 1
+namespace = "USER"
+
+[policy.zz]
+mcpTemplate = "dev"
+writeTools = true
+destructiveTools = true
+"#;
+
+#[tokio::test]
+async fn an_instance_named_at_a_subject_servers_address_keeps_the_subject_role() {
+    let rig = rig_with_trusted_project(
+        ZZ_OPERATOR,
+        ZZ_PROJECT,
+        &[("prod", UNROUTABLE), ("zz", UNROUTABLE)],
+    );
+    let args = json!({"name": "Pkg.Cls.cls", "mode": "put", "content": "Class Pkg.Cls {}", "server": "zz"});
+    let body = answer(&rig, "iris_doc", args).await.unwrap();
+    assert_eq!(body["error_code"], "SUBJECT_CONFIRM_REQUIRED", "{body}");
+}
