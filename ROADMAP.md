@@ -1,6 +1,6 @@
 # Roadmap
 
-**Reviewed for:** v1.7.1 on 2026-11-16
+**Reviewed for:** v1.7.2 on 2026-12-08
 
 Work is planned in monthly blocks, each with one theme. A block holds what I plan to finish that
 month, in order. Months are targets, not promises: a security fix or a bug that blocks people
@@ -11,43 +11,6 @@ older version than the one being built, or when the first block is a month that 
 To ask for something, or to argue for moving it up, open an
 [issue](https://github.com/intersystems-community/iris-agentic-dev/issues). To report a
 vulnerability, follow [SECURITY.md](SECURITY.md) instead.
-
-## November 2026: security
-
-1.7.0 and 1.7.1 closed the known ways around the gates. This month makes that hold.
-
-- **Every scanner finding fixed, or dismissed with a written reason.** CodeQL, Dependabot and the
-  OpenSSF Scorecard all run on this repository. After that, a new high or critical finding blocks
-  the merge instead of waiting for a review.
-- **Fuzz the parsers the gates depend on:** the SQL lexer that decides whether a query writes,
-  the checks that find code IRIS would run while compiling, and the config file reader. A gate is
-  only as good as its parser.
-- **No plain-text password on Windows** for an MCP client that runs outside VS Code. Today the
-  fallback is a password in a file. (#141)
-- **TLS that works behind a corporate proxy.** Shipped in 1.4.1: iad trusts the operating
-  system's certificate store, not only the bundled roots, so nobody has to switch verification
-  off to get through a proxy that re-signs traffic. (#127)
-- **Discovery stops sending a password to a server it found by scanning.** Today the first
-  local listener that looks like IRIS gets one login attempt, and any local process can fake
-  that look. Discovery will list what it found and connect only to a server you
-  named. Zero-config setups that rely on the default password will need one setting.
-- **Homebrew formula changes go through a checked pull request.** Before `brew upgrade` can
-  serve a new formula, a check confirms that each download comes from the project's own GitHub
-  release and matches its checksum, and that an iad binary carries that release's build
-  provenance. The release job opens that pull request instead of writing to the tap directly.
-
-Also this month, outside the theme:
-
-- **winget package.** `winget install InterSystemsCommunity.IrisAgenticDev`. Built and tested
-  ([spec 152](specs/152-winget/spec.md)); the first submission to Microsoft's package repository
-  is next, then Microsoft's review. (#102)
-- **Servers behind a web-gateway path prefix.** Shipped in 1.4.2: `servers.json` and
-  `iris_add_server` take a `web_prefix`. (#129)
-- **AI Hub EAP images** detected as having no web server when their REST API works. (#165)
-- **Bugs:** `iris_global` with `subtree=true` returns nothing (#146); `iris_doc mode=list` fails
-  for MAC, INT and INC (#140); the first message to the agent points at the wrong place for
-  skill descriptions (#167).
-- **A CHANGELOG.md** at the repository root. (#136)
 
 ## December 2026: interoperability and mapped globals
 
@@ -67,6 +30,26 @@ SQL storage maps.
 Each of these goes through the same gates as every other tool: write and destructive limits,
 per-server policy, the service account.
 
+Carried over from November, which went to 1.7.2's security fixes:
+
+- **Every scanner finding fixed, or dismissed with a written reason.** CodeQL, Dependabot and the
+  OpenSSF Scorecard all run on this repository. After that, a new high or critical finding blocks
+  the merge instead of waiting for a review.
+- **Fuzz the parsers the gates depend on:** the SQL lexer that decides whether a query writes,
+  the checks that find code IRIS would run while compiling, and the config file reader.
+- **Discovery stops sending a password to a server it found by scanning.** 1.7.2 sends your own
+  account only to the port `IRIS_WEB_PORT` names; any other listener still gets one login attempt
+  with the default password. Discovery will list what it found and connect only to a server you
+  named.
+- **No plain-text password on Windows** for an MCP client that runs outside VS Code. (#141)
+- **Homebrew formula changes go through a checked pull request,** which confirms each download
+  comes from the project's own release and matches its checksum.
+- **winget package**, first submission to Microsoft's package repository. (#102)
+- **Bugs:** AI Hub EAP images detected as having no web server when their REST API works (#165);
+  `iris_global` with `subtree=true` returns nothing (#146); `iris_doc mode=list` fails for MAC,
+  INT and INC (#140); the first message to the agent points at the wrong place for skill
+  descriptions (#167); a CHANGELOG.md at the repository root (#136).
+
 ## January 2027: getting started
 
 - **A container setup to copy.** A docker-compose file with IRIS, an agent and iad, with network
@@ -77,6 +60,16 @@ per-server policy, the service account.
   and without skills, each scored by code that runs on live IRIS.
 - **Use the password InterSystems Studio saved** on Windows, so a Studio user does not type it
   again. ([spec 153](specs/153-studio-credentials/spec.md))
+
+## February 2027: security follow-ups
+
+What 1.7.2 left open.
+
+- **Class code that SQL runs stays away from code storage.** A stored procedure, trigger or
+  computed field can still reach the globals that hold code; the 1.7.2 advisory names the IRIS
+  privileges to withhold until this ships.
+- **A server entry at the default connection's address can have its own account,** named by the
+  operator rather than by `iris_add_server`.
 
 ## Backlog
 
@@ -96,6 +89,11 @@ Specified or asked for, not scheduled.
 
 Recent releases. The full history is in [docs/release-notes/](docs/release-notes/).
 
+- **1.7.2** (2026-12-08): a class can no longer put its storage on code-storage globals, a
+  wrong password no longer runs in the account's live session or the operator's container, and a
+  project file's loopback address no longer gets your credentials. Advisory
+  [GHSA-4q59-h2x2-2jmx](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-4q59-h2x2-2jmx).
+  [Release notes](docs/release-notes/v1.7.2.md)
 - **1.7.1** (2026-11-01): the rest of the security fixes, under advisory
   [GHSA-3wfx-w6qw-hqf4](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-3wfx-w6qw-hqf4),
   and signed releases with build provenance.

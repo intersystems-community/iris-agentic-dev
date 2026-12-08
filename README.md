@@ -90,13 +90,13 @@ overwrite them and stamp them so later upgrades pick them up.
 
 Each release publishes a `SHA256SUMS` file next to the binaries. Download a
 specific version, check the binary against that file, and install it only if
-the check passes. The commands below fetch v1.7.1; change the tag in `base` for
+the check passes. The commands below fetch v1.7.2; change the tag in `base` for
 another release.
 
 Mac (Apple Silicon; on Intel use `iris-agentic-dev-macos-x86_64`):
 
 ```bash
-base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.1
+base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.2
 cd "$(mktemp -d)"
 curl -fsSLO $base/iris-agentic-dev-macos-arm64
 curl -fsSLO $base/SHA256SUMS
@@ -115,7 +115,7 @@ xattr -d com.apple.quarantine /usr/local/bin/iris-agentic-dev 2>/dev/null
 Linux x86_64 (use `iris-agentic-dev-linux-aarch64` on arm64):
 
 ```bash
-base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.1
+base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.2
 cd "$(mktemp -d)"
 curl -fsSLO $base/iris-agentic-dev-linux-x86_64
 curl -fsSLO $base/SHA256SUMS
@@ -129,7 +129,7 @@ repository yet, so for now `winget` answers "No package found" and the manual in
 the way in.
 
 **Windows (manual)**: download `iris-agentic-dev-windows-x86_64.exe` and `SHA256SUMS` from the
-[v1.7.1 release](https://github.com/intersystems-community/iris-agentic-dev/releases/tag/v1.7.1),
+[v1.7.2 release](https://github.com/intersystems-community/iris-agentic-dev/releases/tag/v1.7.2),
 check that `(Get-FileHash .\iris-agentic-dev-windows-x86_64.exe).Hash` matches the
 line for that file in `SHA256SUMS` (the comparison is case-insensitive), and place
 it on your PATH. The Windows binary is not yet signed by the corporate pipeline; the

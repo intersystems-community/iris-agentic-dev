@@ -1384,7 +1384,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iris-agentic-dev"
-version = "1.7.1"
+version = "1.7.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "iris-agentic-dev-core"
-version = "1.7.1"
+version = "1.7.2"
 dependencies = [
  "aes-gcm",
  "anyhow",

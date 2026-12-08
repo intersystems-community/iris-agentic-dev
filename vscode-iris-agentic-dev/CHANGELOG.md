@@ -1,6 +1,67 @@
 # Changelog
 
-This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.1 installs server 1.7.1. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.2 installs server 1.7.2. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+
+## v1.7.2
+
+Upgrade if you run 1.7.1 or earlier and give an agent the write tier, or let it call `iris_add_server` and `iris_reload_pool`. 1.7.2 closes two holes. A class written through `iris_doc` could put its storage on the globals where IRIS keeps code, and then `iris_query` could read them. A server entry with a wrong password could run in the account's live IRIS session, or fall back to the operator's container. Several fixes for IRIS 2026.3 and a crash in `iris_execute` ride along.
+
+Security advisories: [GHSA-4q59-h2x2-2jmx](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-4q59-h2x2-2jmx) (storage globals) and `<GHSA-session>` (CSP session and container fallback).
+
+Run `check_config` first if a call that worked on 1.7.1 is refused now. It lists what iad set aside and why.
+
+### Breaking changes
+
+#### Containers and service accounts
+
+- **A `container` saved by `iris_add_server` is not used until you approve it.** Name the container and the service account it runs as for that server in `~/.iris-agentic-dev.toml` (`[policy.<server>] container` and `serviceUsername`), and the saved entry must name the same account. Existing entries with a container stop using it until then, and `check_config` lists each one under `set_aside` as `<name>:container`. A change to the two settings waits for a restart, and a project file cannot set them.
+- **A project file's `container` waits for `iris-agentic-dev trust`,** at the top level and under `[instance.<name>]`. A project you trusted under 1.7.1 that has an instance container lapses until you run `trust` again, and `iris-agentic-dev init` says so. A container you name yourself (the operator file, `IRIS_CONTAINER`, a flag) needs no trust.
+- **A server that answers with an error no longer falls back to docker.** A saved server reaches its container only when it cannot be reached at all: a refused connection, DNS or a timeout. A gateway 404 or 503, or an HTTP 500, comes back as the answer. A server with no web server needs `docker_only = true`. A call IRIS refuses for its credentials fails with `SERVER_CREDENTIALS_REFUSED`.
+- **iad's own terminal calls run as the service account.** The compile of a server with no web port, stored-source reads, `skill_forget` and `force_writable` used to run as the container's OS user. With a service account configured they now go through the same login guard as the agent's code, and fail with `SERVICE_ACCOUNT_LOGIN_FAILED` or `TERMINAL_DENIED` when the account cannot log in or lacks `%Development:USE`. `execAsOsUser` does not cover them. Without a service account, the default connection's container runs them as its OS user, as before. A server that names a container but no account is refused for these calls while `IRIS_SERVICE_USERNAME` is set.
+- **A server entry at the default connection's address takes the default's settings.** It runs as `IRIS_SERVICE_USERNAME`, in the default's container, over the default's endpoint, TLS and SSH settings. The `service_username`, `container` and `base_url` saved in `servers.json` no longer apply to it. To run in another container, give the server an address of its own.
+- **A server entry never reads `IRIS_CONTAINER`.** That container belongs to the default connection.
+- **`iris_add_server` refuses a container that is not a docker container name** with `INVALID_CONTAINER`, and a saved container with an invalid name is never used.
+- **A `servers.json` entry named `default` or `_env`,** or named after an `[instance.<name>]` in your operator file, is not loaded.
+
+#### Credentials
+
+- **A project file's loopback address no longer gets your credentials by default.** `IRIS_USERNAME`, `IRIS_PASSWORD` and `IRIS_SERVICE_*` used to go to any `localhost` port a project or `--config` file named. Any process on your machine can listen on a port, and a repository chooses the port. They now go there only when it is the server `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name, when the address is in your own `~/.iris-agentic-dev.toml`, or after you run `iris-agentic-dev trust` for the file. A project file you trusted that names `localhost` lapses once, with its other trusted settings, until you run `trust` again.
+- **The localhost scan sends your account only to the port `IRIS_WEB_PORT` names.** At any other port it connects as `_SYSTEM`/`SYS`, and `check_config` lists the variables it held back under `discovery.skipped`. Set `IRIS_WEB_PORT` if you rely on the scan with your own account.
+- **Connections to one server and account with different passwords no longer share a web session.** Each cookie store is keyed by the server, the account and an HMAC-SHA256 tag of the password, with a random key per process. A wrong password now gets its own session, and IRIS refuses it. One process keeps at most eight passwords per account (`TOO_MANY_CREDENTIALS`).
+
+#### Gates
+
+- **`iris_doc` and `iris_compile` refuse a class whose storage uses a code-storage global.** Before any write, both read every global the class names for its storage: storage locations, the extent-set globals IRIS derives from a default global, SQL map globals, and the default-global and stream-location parameters. They do this in UDL and in class XML. A code-storage global (`^ROUTINE`, `^rOBJ` and the like) is refused as a fixed rule with `CODE_EDIT_BLOCKED`. A global on your `globalBlocklist` is refused as an operator limit. A value the gate cannot reduce to a plain global name is refused because it cannot be checked: a macro, an expression, a bare `@`, an extended reference such as `^|"%SYS"|ROUTINE`, or an element that never closes. The benchmark's direct class write applies the same rule.
+- **The check finds a `Storage` block wherever it sits.** IRIS compiles a class written on one line, one with `Storage` after another member on its line, and one with a line break between `Storage` and its name.
+- **Class XML is read the way a parser reads it,** in the storage check and in the compile-time gate: character references, CDATA and comments are resolved first, and a document that declares a DTD or an entity is refused. A document name is read without the trailing dots and spaces Atelier drops, so `Name.cls.` is checked as `Name.cls`.
+- **A project file you have not trusted cannot change the role of a server your operator file declares.** Its `[instance.<name>]` block used to outrank your `subject` entry when it named the same host and a namespace, which turned the role gate off for that server. Such a block now counts only when it says `subject`, and matching takes your file first, then the name, so the result is the same on every start.
+
+#### Coverage
+
+- **`iris_coverage` runs every mode as the service account,** `stop`, `report` and `check` as well as `run` and `start`. On a docker-only default the last three used to run as the container's OS user, so a restricted account could end another session's monitor.
+- **`iris_test` with `coverage` reports and stops the line monitor as the service account,** and stops only a monitor it started. An account without access to IRISSYS gets `COVERAGE_PRIVILEGE_DENIED` in the response's `coverage` field, and the tests still run. If another session's monitor is running, the field says `MONITOR_IN_USE` and that monitor is left alone.
+
+### Fixes
+
+- **`iris_execute` no longer crashes on non-ASCII `&sql`** (#210). The warning for an `&sql` statement the translator does not recognise quoted the first 50 bytes of the SQL. When byte 50 fell inside a multi-byte character the call panicked: over MCP it never got an answer, and the CLI exited with 101. It now quotes the first 50 characters.
+- **`iris_execute`'s `timeout` reaches the request that runs the code** (#191). A 40-second run under `timeout=120` used to fail at the client's fixed 30 seconds. A run over HTTP is held to 600 seconds, and a call that asks for more gets the value that applied in `timeout_effective_s`.
+- **`iris_production` and `iris_production_item` report the right verdict on IRIS 2026.3** (#211). From 2026.3, on Unix, IRIS starts and updates a production in a worker whose log lines reach iad's output ahead of the verdict, so a production that started was reported as `INTEROP_ERROR`. `iris_production_item` enable, disable and `set_settings` failed the same way. The verdict now has its own marked line.
+- **`iris_doc` reports a put error IRIS gives only in `result.status`.** IRIS 2026.2 can answer a document PUT with HTTP 200, no `status.errors` and the error in `result.status`, so iad reported success for a class that could not be read back. The scratch class `iris_execute` writes is checked the same way.
+- **`irisAudit` records are written in the connection's web session.** Each audited call opened four sessions that nothing ended. On a Concurrent User key each holds a license unit until the web app's timeout, and a 128-unit key ran out minutes into a test run.
+- **`skill_list`, `skill_search` and `skill_describe` read the synthesized skills in `^SKILLS` over Atelier.** They used a docker terminal only, which on IRIS 2025.3 printed a licence warning before the JSON, so the synthesized skills went missing. The terminal is now the fallback only when Atelier is not there to ask. If IRIS refuses the read for the account, iad answers from the bundled skills and says why, instead of reading through a terminal that may run as another account.
+- **`LLM_UNAVAILABLE` names the key the model needs.** `iris_generate_class` and `iris_generate_test` said to set `OPENAI_API_KEY` for every model. A model whose name starts with `claude` (or a Bedrock `anthropic.` profile) reads `ANTHROPIC_API_KEY`, and the message and the two tool descriptions now say so.
+
+### Known limits
+
+- Some class code that SQL runs can still reach code storage, and 1.7.2 does not close that. Until a later release does, give the account iad uses no write access to the databases that hold code, and no `%Development` or `%DB_IRISSYS` role on a server where an agent has the write tier. iad's gates sit in front of IRIS's privileges, not in place of them.
+- A server entry that aliases the default connection cannot have an account of its own. Give it an address of its own instead.
+- The role gate's `confirm: true` still comes from the agent, as in 1.7.1.
+
+### Thanks
+
+Frank Schwichtenberg reviewed 1.7.2 over five rounds and found most of the problems it fixes.
+
+[Compare v1.7.1...v1.7.2](https://github.com/intersystems-community/iris-agentic-dev/compare/v1.7.1...v1.7.2)
 
 ## v1.7.1
 
