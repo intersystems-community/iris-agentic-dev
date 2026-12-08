@@ -147,9 +147,13 @@ export class IrisDevMcpProvider
       );
       return [];
     }
-    const containerName = vscode.workspace
-      .getConfiguration('iris-agentic-dev')
-      .get<string>('containerName');
+    // The container decides where the agent's code runs, so only the user's own value counts: a
+    // workspace's .vscode/settings.json would otherwise choose it as IRIS_CONTAINER, a launch
+    // setting iad trusts, where the same name in the project's .iris-agentic-dev.toml waits for
+    // `iris-agentic-dev trust`.
+    const containerName = userLevelValue(
+      vscode.workspace.getConfiguration('iris-agentic-dev').inspect<string>('containerName')
+    );
     this.log.info(`iris-agentic-dev: containerName = ${containerName}`);
 
     const toolset = vscode.workspace.getConfiguration('iris-agentic-dev').get<string>('toolset', 'baseline') || 'baseline';
@@ -230,7 +234,7 @@ export class IrisDevMcpProvider
       IRIS_NAMESPACE: namespaceOverride || (named?.ns ?? namespace),
       IRIS_ISFS: isIsfs ? 'true' : undefined,
       IRIS_SERVER_NAME: conn.server ?? undefined,
-      IRIS_CONTAINER: containerName ?? undefined,
+      IRIS_CONTAINER: containerName || undefined,
       IRIS_TLS_VERIFY: tlsVerify ? undefined : 'false',
       IRIS_TOOLSET: toolset !== 'baseline' ? toolset : undefined,
       OBJECTSCRIPT_LEARNING: 'true',
