@@ -389,7 +389,7 @@ gates_pin_mismatches() { # <gates-json-array> [root]
 # R7): <declared-json> is the policy's project gates as
 # [{"name": ..., "skip_at": [...]}] in declared order, <gates-json> this
 # run's GateEntry objects. A declared gate counts as covered when its entry
-# ran (pass, fail, warn), or, at agent or git only, when its entry is
+# ran (pass, fail, warn, inconclusive), or, at agent or git only, when its entry is
 # skipped with declared_skip naming <boundary> AND its skip_at names it
 # too. Prints "declared gates not run at <boundary>: <names>" naming every
 # other declared gate, or nothing. At ci (and none) that means every
@@ -400,7 +400,7 @@ gates_declared_not_run() { # <boundary> <declared-json> <gates-json>
           | . as $decl
           | ([ $g[] | select(.name == $decl.name) ] | first) as $e
           | select(
-                ($e != null and ($e.result | IN("pass", "fail", "warn")))
+                ($e != null and ($e.result | IN("pass", "fail", "warn", "inconclusive")))
                 or ($e != null and ($b | IN("agent", "git"))
                     and $e.result == "skipped" and $e.declared_skip == $b
                     and (($decl.skip_at // []) | index($b)) != null)

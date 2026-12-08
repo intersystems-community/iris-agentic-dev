@@ -4,6 +4,10 @@
 # Sourced by verify.sh and lib/spec-gate.sh. Provides:
 #   gates_group_stop <pgid>                       # TERM, 2 s grace, KILL
 #   gates_run_watched <timeout-s> <outfile> <cmd...>
+#   gates_cpu_limit <cpu-s> <notefile>            # accept blocks: in the
+#                                                 # subshell to limit
+#   gates_watch_guard <cpu-s>                     # sets GATES_WATCH_GUARD
+#   gates_cpu_notice <notefile> <cpu-s>           # one notice when refused
 #   gates_watch_wait <timeout-s> <fd>             # the decision, for callers
 #   gates_git_env_clear                           # in a subshell: drop git's
 #                                                 # per-repository variables
@@ -16,10 +20,80 @@
 # timer process, so nothing can report a timeout for a command that has
 # already finished. A process that leaves the group (setsid, a double fork
 # into a new session) is not stopped.
+#
+# No verdict by time. A pass or fail must not depend on how loaded the
+# host is, so no command fails because time ran out:
+#   - An accept block's limit (spec.timeout_s) counts CPU seconds and the
+#     kernel enforces it (`ulimit -t`, gates_cpu_limit): a block that
+#     waits, or that the scheduler keeps waiting, uses none of it. Over
+#     the budget the kernel sends SIGXCPU and the block ends with status
+#     152, which fails. The budget is per process: a block whose work is
+#     spread over several processes has that budget in each, and the
+#     threads of one process share it. Wall-clock time is its hang guard
+#     only (gates_watch_guard): ten times the budget, at least 300 s. A
+#     block with no result by then is stopped with its group and is
+#     "inconclusive", neither passed nor failed.
+#   - A project gate gets no CPU limit: a build daemon it starts would
+#     inherit the limit and die of it later, outside any gate. Its
+#     timeout_s stays wall-clock (gates_run_watched), and a gate with no
+#     result by then is stopped and "inconclusive" too, never failed.
+#   - The covering script's limit is wall-clock as well: its timeout only
+#     makes the block run.
 # Unlike accept blocks, watched commands are not read-only by contract, so
 # the accept-block runner's lease and snapshot checks do not apply here.
 
 # shellcheck disable=SC2034   # library file; GATES_WATCH_DETAIL is read by callers
+
+# The hard CPU limit lies this many seconds above the budget: at the soft
+# limit the kernel sends SIGXCPU (status 152, told from an outside kill),
+# at the hard one SIGKILL (137), which also ends a process that ignores
+# SIGXCPU on Linux. macOS does not stop such a process; the hang guard
+# does.
+GATES_CPU_GRACE_S=5
+
+# Limit the CPU time of the current shell, and of what it starts, to
+# <cpu-s> seconds: call it in the subshell that runs an accept block, never
+# in the caller's, and never for a project gate (see above). The soft
+# limit first (bash 3.2 refuses a hard limit under the current soft one),
+# then the hard one, which may be refused when a
+# lower hard limit is already in force; the soft limit is the budget
+# either way. When the soft limit itself is refused, <notefile> is
+# created and the command runs under the hang guard only
+# (gates_cpu_notice says so). SIGXCPU dumps core by default on Linux, so
+# the soft core size goes to 0 with it: a block over its budget leaves no
+# core file in the project (the command may raise it again).
+gates_cpu_limit() { # <cpu-s> <notefile>
+    if ulimit -St "$1" 2>/dev/null; then
+        ulimit -Sc 0 2>/dev/null || :
+        ulimit -Ht "$(($1 + GATES_CPU_GRACE_S))" 2>/dev/null || :
+        return 0
+    fi
+    : >"$2" 2>/dev/null || :
+    return 0
+}
+
+# Print, once per run, that gates_cpu_limit left <notefile>: the budget of
+# <cpu-s> seconds was not set. Removes the file.
+gates_cpu_notice() { # <notefile> <cpu-s>
+    [[ -f "$1" ]] || return 0
+    rm -f "$1"
+    [[ -z "${GATES_CPU_NOTICED:-}" ]] || return 0
+    GATES_CPU_NOTICED=1
+    echo "gates: notice: the CPU time limit (ulimit -t $2) could not be set here, so commands run under the hang guard only" >&2
+}
+
+# The hang guard for a CPU budget of <cpu-s> seconds, in GATES_WATCH_GUARD
+# (a variable: no subshell per block): ten times the budget, at least
+# 300 s, wall-clock. Not a policy key. The test suite sets a smaller one
+# with GATES_TEST_GUARD_S, read only under GATES_TEST=1, which the agent
+# hooks treat as weakening enforcement (validate-bash.sh).
+gates_watch_guard() { # <cpu-s>
+    GATES_WATCH_GUARD=$(($1 * 10))
+    [[ "$GATES_WATCH_GUARD" -ge 300 ]] || GATES_WATCH_GUARD=300
+    if [[ "${GATES_TEST:-}" == "1" && "${GATES_TEST_GUARD_S:-}" =~ ^[1-9][0-9]*$ ]]; then
+        GATES_WATCH_GUARD="$GATES_TEST_GUARD_S"
+    fi
+}
 
 # git's per-repository variables (`git rev-parse --local-env-vars`, plus
 # GIT_NAMESPACE and GIT_QUARANTINE_PATH). A git hook exports some of them,
@@ -42,6 +116,23 @@ GIT_SHALLOW_FILE GIT_COMMON_DIR GIT_NAMESPACE GIT_QUARANTINE_PATH"
 gates_git_env_clear() {
     local v
     for v in $GATES_GIT_LOCAL_ENV; do unset "$v"; done
+}
+
+# A shell traced with BASH_XTRACEFD writes its trace to that descriptor.
+# The watched-command subshells here, in lib/spec-gate.sh and in
+# lib/local-hooks.sh reuse descriptors 5 to 7 for their status FIFOs and
+# output, so a trace on one of them (bashcov picks a free descriptor,
+# often 6) went into the FIFO, and its first line was read as the exit
+# status: the watcher then waited for a command it should have stopped.
+# Call this first in such a subshell: it moves the trace to descriptor 9.
+# bash 3.2 has no BASH_XTRACEFD, and then this does nothing.
+gates_trace_fd_move() {
+    case "${BASH_XTRACEFD:-}" in
+        5 | 6 | 7)
+            exec 9>&"$BASH_XTRACEFD"
+            BASH_XTRACEFD=9
+            ;;
+    esac
 }
 
 # Stop process group <pgid>: TERM, a two-second grace, then KILL.
@@ -74,6 +165,9 @@ gates_watch_wait() { # <timeout-s> <fd>
 # decision writes the timeout marker, so a command that exits 124 by
 # itself leaves GATES_WATCH_DETAIL empty. Call it in the caller's own
 # shell (not in $( )), or GATES_WATCH_DETAIL is lost.
+# <timeout-s> is wall-clock, and what a timeout means is the caller's:
+# for a project gate "inconclusive" (verify.sh), for the covering script
+# "the block runs" (lib/spec-gate.sh).
 #
 # With GATES_WATCH_STREAM=1 (verify.sh's run_gate under GATES_VERBOSE=1,
 # #309), the output also goes to the caller's stderr through tee, on
@@ -92,6 +186,7 @@ gates_run_watched() { # <timeout-s> <outfile> <cmd...>
         return 1
     fi
     (
+        gates_trace_fd_move
         set -m
         exec 6<>"$fifo"
         # The job's own stdio is /dev/null, so it never holds a caller's

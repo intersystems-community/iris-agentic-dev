@@ -2,94 +2,100 @@
 
 Most tools work over the Atelier REST API and connect to any IRIS instance — no Docker
 required unless noted. Tools marked ✦ require `IRIS_CONTAINER`. Tools marked 🔒 are
-write-gated: they run when the target server's write tier is on, which by default it is not on a
-Live instance (see [Write protection](#write-protection)). Tools marked ☠ are
-destructive-gated — they require `destructive_tools_enabled = true` in addition to the write
-tier.
+write-gated: the gate table classes them as anything other than read-only, so they run when the
+target server's write tier is on, which by default it is not on a Live instance, on a pool member
+whose system mode iad could not read, or under `read_only = "strict"` (see
+[Write protection](#write-protection)). A tool with a read mode (`iris_doc`, `iris_query`,
+`iris_source_control`, `iris_coverage`) is gated only for its writing modes, and a tool with
+per-action classes (`iris_global`, `iris_admin`) is gated for the actions its section names; the
+section says which. Tools marked ☠ are destructive-gated — they require
+`destructive_tools_enabled = true` in addition to the write tier.
 
-`namespace` defaults to `"USER"` on every tool. It is omitted from parameter tables below
-unless there is something non-obvious to say about it.
+`namespace` defaults to the target server's own namespace on every tool that takes one: `USER`
+unless the server's configuration or `IRIS_NAMESPACE` says otherwise. The parameter tables below
+show `"USER"` for that default, and omit `namespace` unless there is something non-obvious to say
+about it.
 
 ---
 
 ## Quick reference
 
-| Tool                                                                                                                      | Section                   |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| [`iris_servers`](#iris_servers)                                                                                           | Server Management         |
-| [`iris_add_server`](#iris_add_server)                                                                                     | Server Management         |
-| [`iris_remove_server`](#iris_remove_server-) ☠                                                                            | Server Management         |
-| [`iris_reload_pool`](#iris_reload_pool)                                                                                   | Server Management         |
-| [`iris_test_server`](#iris_test_server)                                                                                   | Server Management         |
-| [`iris_import_servers`](#iris_import_servers)                                                                             | Server Management         |
-| [`iris_doc`](#iris_doc)                                                                                                   | Code                      |
-| [`iris_compile`](#iris_compile)                                                                                           | Code                      |
-| [`iris_execute`](#iris_execute)                                                                                           | Code                      |
-| [`iris_execute_method`](#iris_execute_method)                                                                             | Code                      |
-| [`iris_query`](#iris_query)                                                                                               | Code                      |
-| [`iris_test`](#iris_test)                                                                                                 | Code                      |
-| [`iris_coverage`](#iris_coverage)                                                                                         | Code                      |
-| [`iris_global`](#iris_global-) 🔒                                                                                         | Code                      |
-| [`iris_source_control`](#iris_source_control-) ✦                                                                          | Code                      |
-| [`iris_symbols`](#iris_symbols)                                                                                           | Search and introspection  |
-| [`iris_doc_search`](#iris_doc_search)                                                                                     | Search and introspection  |
-| [`iris_symbols_local`](#iris_symbols_local)                                                                               | Search and introspection  |
-| [`docs_introspect`](#docs_introspect)                                                                                     | Search and introspection  |
-| [`iris_search`](#iris_search)                                                                                             | Search and introspection  |
-| [`iris_info`](#iris_info)                                                                                                 | Search and introspection  |
-| [`iris_macro`](#iris_macro)                                                                                               | Search and introspection  |
-| [`iris_table_info`](#iris_table_info)                                                                                     | Search and introspection  |
-| [`resolve_dynamic_dispatch`](#resolve_dynamic_dispatch)                                                                   | Search and introspection  |
-| [`extract_message_map_routing`](#extract_message_map_routing)                                                             | Search and introspection  |
-| [`find_subclass_implementations`](#find_subclass_implementations)                                                         | Search and introspection  |
-| [`iris_debug`](#iris_debug)                                                                                               | Debugging                 |
-| [`iris_get_log`](#iris_get_log)                                                                                           | Debugging                 |
-| [`check_config`](#check_config)                                                                                           | Debugging                 |
-| [`iris_generate`](#iris_generate)                                                                                         | Generation                |
-| [`iris_generate_class`](#iris_generate_class)                                                                             | Generation                |
-| [`iris_generate_test`](#iris_generate_test)                                                                               | Generation                |
-| [`iris_production`](#iris_production-) ✦                                                                                  | Interoperability          |
-| [`iris_interop_query`](#iris_interop_query-) ✦                                                                            | Interoperability          |
-| [`iris_production_item`](#iris_production_item-) 🔒                                                                       | Interoperability          |
-| [`iris_production_diff`](#iris_production_diff)                                                                           | Interoperability          |
-| [`iris_message_body`](#iris_message_body)                                                                                 | Interoperability          |
-| [`iris_business_rule_info`](#iris_business_rule_info)                                                                     | Interoperability          |
-| [`iris_credential_list`](#iris_credential_list)                                                                           | Interoperability          |
-| [`iris_credential_manage`](#iris_credential_manage--) 🔒 ☠                                                                | Interoperability          |
-| [`iris_lookup_manage`](#iris_lookup_manage-) ☠                                                                            | Interoperability          |
-| [`iris_lookup_transfer`](#iris_lookup_transfer)                                                                           | Interoperability          |
-| [`iris_ws_open`](#iris_ws_open)                                                                                           | WebSocket sessions        |
-| [`iris_ws_exec`](#iris_ws_exec)                                                                                           | WebSocket sessions        |
-| [`iris_ws_close`](#iris_ws_close)                                                                                         | WebSocket sessions        |
-| [`global_preview`](#global_preview)                                                                                       | Administration            |
-| [`global_kill`](#global_kill--) 🔒 ☠                                                                                      | Administration            |
-| [`iris_namespace_list`](#iris_namespace_list)                                                                             | Administration            |
-| [`iris_namespace_create`](#iris_namespace_create--) 🔒 ☠                                                                  | Administration            |
-| [`iris_database_list`](#iris_database_list)                                                                               | Administration            |
-| [`iris_mirror_status`](#iris_mirror_status)                                                                               | Administration            |
-| [`iris_system_performance`](#iris_system_performance)                                                                     | Administration            |
-| [`iris_database_stats`](#iris_database_stats)                                                                             | Administration            |
-| [`journal_search`](#journal_search)                                                                                       | Administration            |
-| [`query_audit_log`](#query_audit_log)                                                                                     | Administration            |
-| [`stream_inspect`](#stream_inspect)                                                                                       | Administration            |
-| [`my_access`](#my_access)                                                                                                 | Administration            |
-| [`capability_matrix`](#capability_matrix)                                                                                 | Administration            |
-| [`hl7_schema_list`](#hl7_schema_list)                                                                                     | Administration            |
-| [`hl7_schema_inspect`](#hl7_schema_inspect)                                                                               | Administration            |
-| [`mermaid_class`](#mermaid_class)                                                                                         | Administration            |
-| [`mermaid_production`](#mermaid_production)                                                                               | Administration            |
-| [`resolve_storage`](#resolve_storage)                                                                                     | Administration            |
-| [`compare_document`](#compare_document)                                                                                   | Administration            |
-| [`compare_namespace`](#compare_namespace)                                                                                 | Administration            |
-| [`iris_admin`](#iris_admin-) ☠                                                                                            | Administration            |
-| [`iris_containers`](#iris_containers-) ✦                                                                                  | Administration            |
-| [`skill`](#skill)                                                                                                         | Skills and knowledge base |
-| [`skill_list` / `skill_search` / `skill_describe` / `skill_forget`](#skill_list-skill_search-skill_describe-skill_forget) | Skills and knowledge base |
-| [`skill_community`](#skill_community)                                                                                     | Skills and knowledge base |
-| [`kb` / `kb_index` / `kb_recall`](#kb--kb_index--kb_recall)                                                               | Skills and knowledge base |
-| [`agent_history` / `agent_stats`](#agent_history--agent_stats)                                                            | Skills and knowledge base |
-| [`telemetry_query`](#telemetry_query)                                                                                     | Skills and knowledge base |
-| [`telemetry_export_trace`](#telemetry_export_trace)                                                                       | Skills and knowledge base |
+| Tool                                                                                                                                             | Section                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| [`iris_servers`](#iris_servers)                                                                                                                  | Server Management         |
+| [`iris_add_server`](#iris_add_server) 🔒                                                                                                         | Server Management         |
+| [`iris_remove_server`](#iris_remove_server-) 🔒 ☠                                                                                                | Server Management         |
+| [`iris_reload_pool`](#iris_reload_pool) 🔒                                                                                                       | Server Management         |
+| [`iris_test_server`](#iris_test_server)                                                                                                          | Server Management         |
+| [`iris_import_servers`](#iris_import_servers) 🔒                                                                                                 | Server Management         |
+| [`iris_doc`](#iris_doc) 🔒                                                                                                                       | Code                      |
+| [`iris_compile`](#iris_compile) 🔒                                                                                                               | Code                      |
+| [`iris_execute`](#iris_execute) 🔒                                                                                                               | Code                      |
+| [`iris_execute_method`](#iris_execute_method) 🔒                                                                                                 | Code                      |
+| [`iris_query`](#iris_query) 🔒                                                                                                                   | Code                      |
+| [`iris_test`](#iris_test) 🔒                                                                                                                     | Code                      |
+| [`iris_coverage`](#iris_coverage) 🔒                                                                                                             | Code                      |
+| [`iris_global`](#iris_global-) 🔒                                                                                                                | Code                      |
+| [`iris_source_control`](#iris_source_control-) 🔒                                                                                                | Code                      |
+| [`iris_symbols`](#iris_symbols)                                                                                                                  | Search and introspection  |
+| [`iris_doc_search`](#iris_doc_search)                                                                                                            | Search and introspection  |
+| [`iris_symbols_local`](#iris_symbols_local)                                                                                                      | Search and introspection  |
+| [`docs_introspect`](#docs_introspect)                                                                                                            | Search and introspection  |
+| [`iris_search`](#iris_search)                                                                                                                    | Search and introspection  |
+| [`iris_info`](#iris_info)                                                                                                                        | Search and introspection  |
+| [`iris_macro`](#iris_macro)                                                                                                                      | Search and introspection  |
+| [`iris_table_info`](#iris_table_info)                                                                                                            | Search and introspection  |
+| [`resolve_dynamic_dispatch`](#resolve_dynamic_dispatch)                                                                                          | Search and introspection  |
+| [`extract_message_map_routing`](#extract_message_map_routing)                                                                                    | Search and introspection  |
+| [`find_subclass_implementations`](#find_subclass_implementations)                                                                                | Search and introspection  |
+| [`iris_debug`](#iris_debug)                                                                                                                      | Debugging                 |
+| [`iris_get_log`](#iris_get_log)                                                                                                                  | Debugging                 |
+| [`check_config`](#check_config)                                                                                                                  | Debugging                 |
+| [`iris_generate`](#iris_generate) 🔒                                                                                                             | Generation                |
+| [`iris_generate_class`](#iris_generate_class) 🔒                                                                                                 | Generation                |
+| [`iris_generate_test`](#iris_generate_test) 🔒                                                                                                   | Generation                |
+| [`iris_production`](#iris_production-) 🔒                                                                                                        | Interoperability          |
+| [`iris_interop_query`](#iris_interop_query-)                                                                                                     | Interoperability          |
+| [`iris_production_item`](#iris_production_item-) 🔒                                                                                              | Interoperability          |
+| [`iris_production_diff`](#iris_production_diff)                                                                                                  | Interoperability          |
+| [`iris_message_body`](#iris_message_body)                                                                                                        | Interoperability          |
+| [`iris_business_rule_info`](#iris_business_rule_info)                                                                                            | Interoperability          |
+| [`iris_credential_list`](#iris_credential_list)                                                                                                  | Interoperability          |
+| [`iris_credential_manage`](#iris_credential_manage--) 🔒 ☠                                                                                       | Interoperability          |
+| [`iris_lookup_manage`](#iris_lookup_manage-) 🔒 ☠                                                                                                | Interoperability          |
+| [`iris_lookup_transfer`](#iris_lookup_transfer) 🔒 ☠                                                                                             | Interoperability          |
+| [`iris_ws_open`](#iris_ws_open)                                                                                                                  | WebSocket sessions        |
+| [`iris_ws_exec`](#iris_ws_exec) 🔒                                                                                                               | WebSocket sessions        |
+| [`iris_ws_close`](#iris_ws_close)                                                                                                                | WebSocket sessions        |
+| [`global_preview`](#global_preview)                                                                                                              | Administration            |
+| [`global_kill`](#global_kill--) 🔒 ☠                                                                                                             | Administration            |
+| [`iris_namespace_list`](#iris_namespace_list)                                                                                                    | Administration            |
+| [`iris_namespace_create`](#iris_namespace_create--) 🔒 ☠                                                                                         | Administration            |
+| [`iris_database_list`](#iris_database_list)                                                                                                      | Administration            |
+| [`iris_mirror_status`](#iris_mirror_status)                                                                                                      | Administration            |
+| [`iris_system_performance`](#iris_system_performance) 🔒                                                                                         | Administration            |
+| [`iris_database_stats`](#iris_database_stats)                                                                                                    | Administration            |
+| [`journal_search`](#journal_search)                                                                                                              | Administration            |
+| [`query_audit_log`](#query_audit_log)                                                                                                            | Administration            |
+| [`stream_inspect`](#stream_inspect)                                                                                                              | Administration            |
+| [`my_access`](#my_access)                                                                                                                        | Administration            |
+| [`capability_matrix`](#capability_matrix)                                                                                                        | Administration            |
+| [`hl7_schema_list`](#hl7_schema_list)                                                                                                            | Administration            |
+| [`hl7_schema_inspect`](#hl7_schema_inspect)                                                                                                      | Administration            |
+| [`mermaid_class`](#mermaid_class)                                                                                                                | Administration            |
+| [`mermaid_production`](#mermaid_production)                                                                                                      | Administration            |
+| [`resolve_storage`](#resolve_storage)                                                                                                            | Administration            |
+| [`compare_document`](#compare_document)                                                                                                          | Administration            |
+| [`compare_namespace`](#compare_namespace)                                                                                                        | Administration            |
+| [`iris_admin`](#iris_admin-) 🔒 ☠                                                                                                                | Administration            |
+| [`iris_containers`](#iris_containers-) ✦ 🔒                                                                                                      | Administration            |
+| [`skill`](#skill) 🔒 ☠                                                                                                                           | Skills and knowledge base |
+| [`skill_list` / `skill_search` / `skill_describe` / `skill_forget`](#skill_list-skill_search-skill_describe-skill_forget) (`skill_forget`: 🔒 ☠) | Skills and knowledge base |
+| [`skill_community`](#skill_community) 🔒 / `skill_community_list`                                                                                | Skills and knowledge base |
+| [`kb` / `kb_index` / `kb_recall`](#kb--kb_index--kb_recall) (`kb`, `kb_index`: 🔒)                                                               | Skills and knowledge base |
+| [`agent_history` / `agent_stats`](#agent_history--agent_stats)                                                                                   | Skills and knowledge base |
+| [`telemetry_query`](#telemetry_query)                                                                                                            | Skills and knowledge base |
+| [`telemetry_export_trace`](#telemetry_export_trace)                                                                                              | Skills and knowledge base |
 
 ---
 
@@ -117,6 +123,9 @@ invented parameter was dropped in silence — `stream_inspect` was documented wi
 character cap that no code read, and a caller asking for 10,000 characters got the whole
 stream and no warning. The cap is real now (`max_chars`, spec 141): a handler reads it, the
 schema declares it, and a test in each place fails if one of the three goes.
+
+The rule has two exceptions: `acknowledge_phi` and `data_policy` are read as `acknowledgePhi` and
+`dataPolicy`, so either spelling is accepted although the schema lists only the camelCase one.
 
 Six tools take no parameters at all and declare an empty property set: `agent_stats`,
 `check_config`, `iris_import_servers`, `iris_reload_pool`, `skill_community_list`,
@@ -159,6 +168,9 @@ cost, and you don't have to pick just one:
   omit `cursor` on the first call and pass back whatever `nextCursor` you last received to get
   the next page, until a response with no `nextCursor` signals the end.
 
+The counts above are for the default configuration. Strict read-only mode,
+`enabled_tools`/`disabled_tools` and `--no-skills` remove tools from `tools/list`.
+
 ---
 
 ## Discovery from a shell
@@ -173,7 +185,7 @@ a closed port:
 
 ```bash
 iris-agentic-dev tool --list                      # 81 names + summaries
-iris-agentic-dev tool --list --json               # same, as {"count": 81, "tools": [...]}
+iris-agentic-dev tool --list --json               # same, as {"toolset": "merged", "count": 81, "tools": [...]}
 iris-agentic-dev tool iris_query --schema         # one tool's contract
 iris-agentic-dev tool iris_query --schema --json  # same, as one JSON document
 ```
@@ -201,15 +213,22 @@ accepted name, the same suggestion `UNKNOWN_PARAMETER` uses for misspelled param
 
 ## Server Management
 
-Tools for registering, testing, and managing IRIS server connections. All other tools
+Tools for registering, testing, and managing IRIS server connections. Most other tools
 accept an optional `server` parameter that routes to a named instance — see `iris_servers`
-to list what's registered.
+to list what's registered. The tools below act on iad's own configuration and take none;
+`iris_test_server` names its target with `name`.
+
+`iris_add_server`, `iris_import_servers` and `iris_reload_pool` are write-gated and
+`iris_remove_server` is destructive-gated, all judged on the default server
+(`WRITE_TOOLS_DISABLED` when its write tier is off). Each is an `admin` call for `allow` lists and
+is refused when the default server's `mcpTemplate` is `live` or `test`.
 
 ### `iris_servers`
 
 List all registered IRIS instances from all configuration sources (iad-native config, VS
 Code Server Manager settings, workspace fleet config, environment variables). Shows name,
-host, port, namespace, source, and reachability status.
+host, port, namespace, username, source, and reachability status. An entry whose password is
+stored in `servers.json` also carries `has_plaintext_credential: true`.
 
 Every entry carries `base_url`, the URL iad actually calls. Entries served under a web path
 prefix also carry `web_prefix` (the key is absent when there is no prefix). Two instances
@@ -234,7 +253,7 @@ reports `auth: true` for a wrong password because another call has the account's
 ### `iris_add_server`
 
 Register a new IRIS instance. Writes the server's details to
-`~/.config/iris-agentic-dev/servers.json` and stores the password in the OS keychain, under
+`~/.config/iris-agentic-dev/servers.json` (`%APPDATA%\iris-agentic-dev\servers.json` on Windows) and stores the password in the OS keychain, under
 iad's own service (`iris-agentic-dev`). The entry in `servers.json` holds no password when the
 keychain took it. The keychain account includes the server's address, so a password saved for
 one address cannot be found for another. iad never writes to or deletes from the Server Manager's
@@ -242,12 +261,12 @@ keychain service.
 
 | Parameter          | Type   | Default  | Notes                                                                                                                                    |
 | ------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`             | string | —        | Referenced by the `server` param of every other tool. A name that is a Server Manager profile is refused with `NAME_CONFLICT`            |
-| `host`             | string | —        | Hostname or IP                                                                                                                           |
-| `port`             | number | —        | Web port                                                                                                                                 |
-| `namespace`        | string | —        | Default namespace for calls to this server                                                                                               |
-| `username`         | string | —        | IRIS username                                                                                                                            |
-| `password`         | string | —        | Goes to the keychain; on a host with no keychain, to `servers.json` (owner-only), tied to the address                                    |
+| `name`             | string | —        | **Required.** Referenced by the `server` param of other tools. A name that is a Server Manager profile is refused with `NAME_CONFLICT`   |
+| `host`             | string | —        | **Required.** Hostname or IP                                                                                                             |
+| `port`             | number | —        | **Required.** Web port                                                                                                                   |
+| `namespace`        | string | —        | **Required.** Default namespace for calls to this server                                                                                 |
+| `username`         | string | —        | **Required.** IRIS username                                                                                                              |
+| `password`         | string | —        | **Required** (may be empty). Goes to the keychain; on a host with no keychain, to `servers.json` (owner-only), tied to the address       |
 | `description`      | string | none     | Free text                                                                                                                                |
 | `scheme`           | string | `"http"` | `"http"` or `"https"`; anything else is `INVALID_PARAMS`                                                                                 |
 | `web_prefix`       | string | none     | Path prefix the web server is served under, e.g. `/hs20261`                                                                              |
@@ -256,7 +275,10 @@ keychain service.
 | `service_password` | string | none     | The service account's password, stored the way `password` is                                                                             |
 
 The response says where the password went: `credential_store` is `keychain`, `file` or `none`,
-and `stored_plaintext: true` with a warning marks the headless fallback. Registering a name again
+and `stored_plaintext: true` with a warning marks the headless fallback. When a service account is
+given, the response also carries `service_username` and `service_credential_store`. An unusable
+`service_username` is refused with `SERVICE_ACCOUNT_INVALID`, and a file that cannot be written
+with `SAVE_FAILED`. Registering a name again
 at a different address drops the password the old address had (`password_cleared: true`), so a
 moved entry never sends it to a new host; a re-registration at the same address keeps the stored
 password. See [Adding servers](connecting.md#adding-servers-via-iris_add_server).
@@ -277,10 +299,11 @@ running pool. No restart is needed.
 
 ### `iris_remove_server` ☠
 
-Remove a server from the iad-native config and iad's own keychain item for it (never the
-Server Manager's). Requires `destructive_tools_enabled = true`. Cannot remove servers sourced
-from VS Code settings, the environment or a fleet file (`REMOVE_NOT_ALLOWED`) — edit those
-sources directly.
+Remove a server from the iad-native config and iad's own keychain items for it, the service
+account's included (never the Server Manager's). Requires `destructive_tools_enabled = true`.
+Cannot remove servers sourced from VS Code settings, the environment or a fleet file
+(`REMOVE_NOT_ALLOWED`) — edit those sources directly. A name that is not in `servers.json` is
+`SERVER_NOT_FOUND`. If the removed server was the `default`, `default` is cleared.
 
 | Parameter | Type   | Default | Notes                                      |
 | --------- | ------ | ------- | ------------------------------------------ |
@@ -288,9 +311,11 @@ sources directly.
 
 ### `iris_reload_pool`
 
-Hot-reload the connection pool from disk without restarting iad. Re-reads the operator file,
-the workspace file, their trust state and the iad-native servers list, then atomically replaces
-the in-memory pool.
+Hot-reload the connection pool without restarting iad. Rebuilds it from the iad-native servers
+list (`servers.json`), the Server Manager profiles and the fleet iad already holds, then
+atomically replaces the in-memory pool. It does not re-read the operator or workspace file; iad
+does that before each call when a file changed, and a loosening edit to the operator file still
+waits for a restart.
 Returns `{success, servers_loaded, servers, note}`. Parse errors preserve the existing pool
 and return `{success: false, error_code: "TOML_PARSE_ERROR", ...}`.
 
@@ -298,23 +323,27 @@ This is a write: it makes every server declared since startup routable, so it ne
 gate open on the default server (`WRITE_TOOLS_DISABLED` otherwise) and is refused under
 `read_only = "strict"`. It is an `admin` call for `allow` lists.
 
-**Background reload**: iad also reloads the pool automatically when the workspace TOML
-changes on disk. The change is detected via file mtime on each call to `iris_servers`,
-`iris_compile`, `iris_execute`, and similar tools. A parse error during background reload
-is silently swallowed — the existing pool is kept.
+**Background reload**: iad also reloads the operator and workspace files, checking their mtime
+before every tool call. If a file no longer parses mid-session, the last good configuration
+stays in force and `check_config` reports the error as `config_parse_error`.
 
 ### `iris_test_server`
 
 Probe an IRIS server for reachability. Returns `reachable`, `auth`, `iris_version`,
-`atelier_version`, and `latency_ms`.
+`atelier_version`, and `latency_ms`. A named server also answers `nopws` and `web_available`. A
+non-2xx answer adds `http_status`, and a transport failure adds `error`. On a NoPWS or
+docker_only target no HTTP call is made: the answer is `reachable: false, nopws: true` with
+`nopws_detected` and a `suggestion`. Errors: `SERVER_NOT_FOUND` (`name` not in the pool),
+`MISSING_PARAMS` (neither `name` nor `host`), `INVALID_PARAMS` (a `host` that carries a scheme,
+port, path or whitespace).
 
-| Parameter  | Type   | Default   | Notes                                               |
-| ---------- | ------ | --------- | --------------------------------------------------- |
-| `name`     | string | —         | A registered server; mutually exclusive with `host` |
-| `host`     | string | —         | Ad-hoc probe of a server not in the pool            |
-| `web_port` | number | `52773`   | Ad-hoc probe only                                   |
-| `username` | string | `_SYSTEM` | Ad-hoc probe only                                   |
-| `password` | string | `""`      | Ad-hoc probe only                                   |
+| Parameter  | Type   | Default   | Notes                                                    |
+| ---------- | ------ | --------- | -------------------------------------------------------- |
+| `name`     | string | —         | A registered server; if `host` is also sent, `host` wins |
+| `host`     | string | —         | Ad-hoc probe of a server not in the pool                 |
+| `web_port` | number | `52773`   | Ad-hoc probe only                                        |
+| `username` | string | `_SYSTEM` | Ad-hoc probe only                                        |
+| `password` | string | `""`      | Ad-hoc probe only                                        |
 
 Two modes:
 
@@ -333,7 +362,10 @@ iad-native config. It copies no password: each entry is marked `credential = "se
 its password stays in the Server Manager's keychain item, and iad reads that item only while the
 entry's address equals the profile's. Reports servers imported, skipped (already present), and
 those with no keychain entry (`no_keychain`). A profile's `webServer.pathPrefix` is carried
-across as `web_prefix`.
+across as `web_prefix`. Server Manager profiles carry no namespace, so imported entries use
+`USER`; call `iris_add_server` to change it. The response is
+`{success, imported, skipped, no_keychain, note}`, and a file that cannot be written is
+`SAVE_FAILED`.
 
 ---
 
@@ -343,42 +375,46 @@ across as `web_prefix`.
 
 Read, write, delete, insert lines, or list IRIS documents.
 
-| Parameter                    | Type     | Default  | Notes                                                                                                         |
-| ---------------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------- |
-| `mode` (alias: `action`)     | string   | `"get"`  | See modes below                                                                                               |
-| `name` (alias: `document`)   | string   | —        | Document name, e.g. `"MyApp.MyClass.cls"`                                                                     |
-| `names`                      | string[] | `[]`     | Batch get/delete                                                                                              |
-| `content`                    | string   | —        | Document content for `put`/`insert`                                                                           |
-| `compile`                    | bool     | `false`  | Compile after `put`                                                                                           |
-| `start`                      | int      | —        | Start line for `get` (fragment) or `delete_lines`                                                             |
-| `end`                        | int      | —        | End line for `get` (fragment) or `delete_lines`                                                               |
-| `line`                       | int      | —        | Insert-before line for `insert`                                                                               |
-| `expected`                   | string   | —        | CAS guard: current content at `start`–`end`; fails with `STALE_CONTENT` if mismatch                           |
-| `pattern`                    | string   | —        | Glob filter for `list`, e.g. `"MyApp.*.cls"`                                                                  |
-| `category`                   | string   | —        | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"ALL"`                                                           |
-| `max_results`                | int      | `200`    | Max 1000; for `list`                                                                                          |
-| `compiled_type`              | string   | `"INT"`  | `"INT"` is the only value; for `compiled` mode. OBJ returns `INVALID_PARAMS`                                  |
-| `allow_storage_regeneration` | bool     | `false`  | Confirms a `put` that drops a class's existing Storage block                                                  |
-| `elicitation_id`             | string   | —        | SCM checkout dialog resume ID                                                                                 |
-| `elicitation_answer`         | string   | —        | SCM checkout dialog answer                                                                                    |
-| `include_scratch`            | bool     | `false`  | `list`: include iad's own `IrisDevTmp.*` scratch classes (hidden unless the pattern starts with `IrisDevTmp`) |
-| `confirm`                    | bool     | `false`  | Acknowledges a write on a `subject` server                                                                    |
-| `server`                     | string   | —        | Named server; omit for default                                                                                |
-| `namespace`                  | string   | `"USER"` |                                                                                                               |
+| Parameter                    | Type     | Default  | Notes                                                                                                                                                                |
+| ---------------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode` (alias: `action`)     | string   | `"get"`  | See modes below                                                                                                                                                      |
+| `name` (alias: `document`)   | string   | —        | Document name, e.g. `"MyApp.MyClass.cls"`                                                                                                                            |
+| `names`                      | string[] | `[]`     | Batch get/delete                                                                                                                                                     |
+| `content`                    | string   | —        | Document content for `put`/`insert`                                                                                                                                  |
+| `compile`                    | bool     | `false`  | Compile after `put`                                                                                                                                                  |
+| `start`                      | int      | —        | Start line for `get` (fragment) or `delete_lines`                                                                                                                    |
+| `end`                        | int      | —        | End line for `get` (fragment) or `delete_lines`                                                                                                                      |
+| `line`                       | int      | —        | Insert-before line for `insert`                                                                                                                                      |
+| `expected`                   | string   | —        | Required for `delete_lines` and for `insert` with `line`: the current text at the targeted lines; a mismatch fails with `STALE_CONTENT`. Optional only for an append |
+| `pattern`                    | string   | —        | Glob filter for `list`, e.g. `"MyApp.*.cls"`                                                                                                                         |
+| `category`                   | string   | —        | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"ALL"`                                                                                                                  |
+| `max_results`                | int      | `200`    | Max 1000; for `list`                                                                                                                                                 |
+| `compiled_type`              | string   | `"INT"`  | `"INT"` is the only value; for `compiled` mode. OBJ returns `INVALID_PARAMS`                                                                                         |
+| `allow_storage_regeneration` | bool     | `false`  | Confirms a `put` that drops a class's existing Storage block                                                                                                         |
+| `elicitation_id`             | string   | —        | SCM checkout dialog resume ID                                                                                                                                        |
+| `elicitation_answer`         | string   | —        | SCM checkout dialog answer                                                                                                                                           |
+| `include_scratch`            | bool     | `false`  | `list`: include iad's own `IrisDevTmp.*` scratch classes (hidden unless the pattern starts with `IrisDevTmp`)                                                        |
+| `confirm`                    | bool     | `false`  | Acknowledges a write on a `subject` server                                                                                                                           |
+| `server`                     | string   | —        | Named server; omit for default                                                                                                                                       |
+| `namespace`                  | string   | `"USER"` |                                                                                                                                                                      |
 
 **Modes:**
 
-| Mode           | What it does                                                    |
-| -------------- | --------------------------------------------------------------- |
-| `get`          | Read document content                                           |
-| `put`          | Write document content (SCM-gated; Storage is written as given) |
-| `delete`       | Delete document                                                 |
-| `head`         | Return metadata only (size, timestamp) without content          |
-| `fragment`     | Read lines `start`–`end`                                        |
-| `compiled`     | Read compiled INT or OBJ source                                 |
-| `list`         | List documents matching `pattern`/`category`                    |
-| `insert`       | Insert `content` before `line` (use `expected` for a CAS check) |
-| `delete_lines` | Delete lines `start`–`end` (use `expected` for a CAS check)     |
+| Mode           | What it does                                                            |
+| -------------- | ----------------------------------------------------------------------- |
+| `get`          | Read document content                                                   |
+| `put`          | Write document content (SCM-gated; Storage is written as given)         |
+| `delete`       | Delete document                                                         |
+| `head`         | Return metadata only (size, timestamp) without content                  |
+| `fragment`     | Read lines `start`–`end`                                                |
+| `compiled`     | Read the compiled INT routine (`OBJ` is not implemented)                |
+| `list`         | List documents matching `pattern`/`category`                            |
+| `insert`       | Insert `content` before `line` (`expected` required when `line` is set) |
+| `delete_lines` | Delete lines `start`–`end` (`expected` required)                        |
+
+`put`, `delete`, `insert` and `delete_lines` are writes and need the write gate open on the target
+server; every other mode is a read. Under `read_only = "strict"`, `mode=compiled` is refused with
+`READ_ONLY_STRICT`, because it compiles a scratch class; the other modes still work.
 
 **Examples:**
 
@@ -429,7 +465,7 @@ Compile a class, routine, or wildcard pattern.
 | `target`         | string | —        | **Required.** Class name, routine, glob like `"MyApp.*.cls"`, or a local source file inside the project directory |
 | `flags`          | string | `"cuk"`  | Compile flags                                                                                                     |
 | `namespace`      | string | `"USER"` |                                                                                                                   |
-| `force_writable` | bool   | `false`  | Override read-only check                                                                                          |
+| `force_writable` | bool   | `false`  | Override read-only check; an `admin` call as well as `compile`, so an `allow` list needs both                     |
 | `inline`         | bool   | `false`  | Return all errors inline (bypass log store)                                                                       |
 | `confirm`        | bool   | `false`  | Acknowledges a compile on a `subject` server                                                                      |
 | `server`         | string | —        | Named server; omit for default                                                                                    |
@@ -437,16 +473,19 @@ Compile a class, routine, or wildcard pattern.
 A `target` with a path separator is a file on the machine iad runs on: iad uploads it, then
 compiles it. It must be a `.cls`, `.mac`, `.inc` or `.int` file inside the
 [project directory](#project-directory), and is refused with `HOST_PATH_BLOCKED` before it is read
-when it is not. The compile hook passes an absolute path inside the project, which is allowed.
+when it is not. A `target` with no separator that ends in `.cls` and exists relative to iad's
+working directory is a file too. The compile hook passes an absolute path inside the project,
+which is allowed.
 
-Returns errors with line numbers. Before IRIS compiles a target by name, iad reads its stored
+Returns errors with line numbers. A successful single-document compile also returns `content`,
+the source as stored after the compile; wildcard compiles omit it. Before IRIS compiles a target by name, iad reads its stored
 source and the `.inc` files it includes and applies the compile-time gate to them. A stored
 document that exists but cannot be read is refused with `STORED_SOURCE_UNREADABLE`; a wildcard
 whose members cannot be listed is refused the same way.
 
 `flags` takes the letters `c`, `d`, `k` and `u` (with `-` to turn one off) and the qualifiers
 `/checkuptodate`, `/display`, `/displayerror`, `/displaylog`, `/keepsource`, `/quiet`, `/silent` and
-`/verbose`. Anything else is refused with `INVALID_PARAMS`. IRIS compiles more than the target when
+`/verbose`, each also with a `no` prefix (`/noquiet`). Anything else is refused with `INVALID_PARAMS`. IRIS compiles more than the target when
 told to (`b` and `/subclasses` add every subclass, `r` and `/predecessorclasses` the classes it
 depends on, `y` and `/relatedclasses` the ones it shares SQL with, `/expand` all three), and iad has
 read only the target and its includes; a subclass stored some other way would run its compile-time
@@ -507,7 +546,8 @@ repeat part of it and go away in 1.8.0. The same `identity` block comes back fro
 
 **Destructive-tier gate** — `iris_execute` requires `write_tools_enabled = true` (it is
 write-gated). Additionally, if the literal code string contains a `Kill ^<global>` pattern
-(any case variant), `destructive_tools_enabled = true` is also required. This check catches
+(in any case and spelling: `k ^G`, `Kill:cond ^G`, `Kill x,^Y`), `destructive_tools_enabled = true`
+is also required. This check catches
 direct global kills written literally in the code. Indirect operations — `Kill @variable`,
 `Xecute`-dispatched code, or class method calls that internally kill a global — are not
 detected; the service account's IRIS privileges and the `mcpTemplate` environment gate are the
@@ -562,7 +602,10 @@ uses the default connection. Use `iris_servers` to list available instances.
    method bodies support it.
 
 2. **docker exec (fallback)** — used when `IRIS_CONTAINER` is set and HTTP fails, or when
-   `docker_only = true` in config. This path pipes code into `iris session` stdin, which is
+   `docker_only = true` in config. A call with `server` uses that server's own `container`, never
+   `IRIS_CONTAINER`, and answers `NO_DOCKER_ROUTE_FOR_SERVER` when it has none. A refusal of the
+   service account on HTTP (`SERVICE_ACCOUNT_HTTP_DENIED`) is final: the call does not retry over
+   `docker exec` as another user. This path pipes code into `iris session` stdin, which is
    a line-by-line terminal interpreter. **Block syntax is not supported in terminal mode.**
    `If cond { Write x }` causes `<SYNTAX>` with no explanation.
 
@@ -630,17 +673,17 @@ iris_execute_method(class="%Library.Integer", method="IsValid", args=["42"])
 
 Execute SQL and return rows as JSON.
 
-| Parameter           | Type     | Default  | Notes                                                |
-| ------------------- | -------- | -------- | ---------------------------------------------------- |
-| `query`             | string   | `""`     | SQL statement; required for `read`/`explain`/`write` |
-| `parameters`        | string[] | `[]`     | Bind parameters (positional `?`)                     |
-| `mode`              | string   | `"read"` | `"read"` \| `"explain"` \| `"count"` \| `"write"`    |
-| `table`             | string   | —        | For `mode=count` without a `query`                   |
-| `max_rows_affected` | int      | `1000`   | Write mode only; clamped to [1, 10000]               |
-| `namespace`         | string   | `"USER"` |                                                      |
-| `force`             | bool     | `false`  | Bypass SQL safety validation                         |
-| `confirm`           | bool     | `false`  | Acknowledges a write on a `subject` server           |
-| `server`            | string   | —        | Named server; omit for default                       |
+| Parameter           | Type     | Default  | Notes                                                   |
+| ------------------- | -------- | -------- | ------------------------------------------------------- |
+| `query`             | string   | `""`     | SQL statement; required for `read`/`explain`/`write`    |
+| `parameters`        | string[] | `[]`     | Bind parameters (positional `?`)                        |
+| `mode`              | string   | `"read"` | `"read"` \| `"explain"` \| `"count"` \| `"write"`       |
+| `table`             | string   | —        | For `mode=count` without a `query`                      |
+| `max_rows_affected` | int      | `1000`   | Write mode only; clamped to [1, 10000]                  |
+| `namespace`         | string   | `"USER"` |                                                         |
+| `force`             | bool     | `false`  | Bypass SQL safety validation; ignored in `mode="write"` |
+| `confirm`           | bool     | `false`  | Acknowledges a write on a `subject` server              |
+| `server`            | string   | —        | Named server; omit for default                          |
 
 ```text
 # Read
@@ -656,6 +699,9 @@ iris_query(table="MyApp.Patient", mode="count")
 iris_query(query="UPDATE MyApp.Patient SET Status = 'Archived' WHERE ID = ?",
            parameters=["123"], mode="write")
 ```
+
+`mode="write"` is a write and needs the write gate open on the target server. A read call with
+`force=true` is judged as a write too, because it runs what a write runs.
 
 **What read mode refuses.** `mode="read"` runs one statement that starts with `SELECT`, `WITH` or
 `EXPLAIN`, the first word outside comments. It refuses everything else before IRIS sees the query:
@@ -734,25 +780,25 @@ spliced in without a `..` check. `iris_coverage` takes `test_path` through the s
 Standalone line coverage via `%Monitor.System.LineByLine`. Every mode runs as the service account when
 one is configured, so an account without access to the monitor cannot stop or read another session's.
 
-| Parameter        | Type     | Default  | Notes                                                                                       |
-| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------- |
-| `mode`           | string   | —        | **Required.** See modes below                                                               |
-| `classes`        | string[] | —        | Classes to monitor; used with `start`/`run`                                                 |
-| `package`        | string   | —        | Package prefix — alternative to explicit `classes`                                          |
-| `test_path`      | string   | —        | `%UnitTest` class pattern to run (same rule as `iris_test`'s `pattern`); required for `run` |
-| `target_pct`     | float    | —        | Fail threshold %                                                                            |
-| `cobertura_path` | string   | —        | Write Cobertura XML here (requires TestCoverage IPM)                                        |
-| `namespace`      | string   | `"USER"` |                                                                                             |
-| `confirm`        | bool     | `false`  | Acknowledges a run on a `subject` server                                                    |
-| `server`         | string   | —        | Named server; omit for default                                                              |
+| Parameter        | Type     | Default  | Notes                                                                                                         |
+| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `mode`           | string   | —        | **Required.** See modes below                                                                                 |
+| `classes`        | string[] | —        | Classes to monitor; used with `start`/`run`                                                                   |
+| `package`        | string   | —        | Package prefix — alternative to explicit `classes`                                                            |
+| `test_path`      | string   | —        | `%UnitTest` class pattern to run (same rule as `iris_test`'s `pattern`); required for `run`                   |
+| `target_pct`     | float    | —        | Fail threshold %                                                                                              |
+| `cobertura_path` | string   | —        | Accepted, but no Cobertura file is written; `run` adds `cobertura_skipped` when TestCoverage is not installed |
+| `namespace`      | string   | `"USER"` |                                                                                                               |
+| `confirm`        | bool     | `false`  | Acknowledges a run on a `subject` server                                                                      |
+| `server`         | string   | —        | Named server; omit for default                                                                                |
 
-| Mode     | What it does                                                           |
-| -------- | ---------------------------------------------------------------------- |
-| `check`  | Pre-flight: verify `gmheap ≥ 256 MB`; returns `testcoverage_available` |
-| `run`    | All-in-one: start → RunTest → stop → report                            |
-| `start`  | Start monitoring the given classes                                     |
-| `stop`   | Stop monitoring                                                        |
-| `report` | Collect results from a previously stopped run                          |
+| Mode     | What it does                                                                       |
+| -------- | ---------------------------------------------------------------------------------- |
+| `check`  | Pre-flight: verify `gmheap ≥ 256 MB`; returns `testcoverage_available`             |
+| `run`    | All-in-one: start → RunTest → stop → report; also returns `testcoverage_available` |
+| `start`  | Start monitoring the given classes                                                 |
+| `stop`   | Stop monitoring                                                                    |
+| `report` | Collect results from a previously stopped run                                      |
 
 ```text
 iris_coverage(mode="check")
@@ -788,6 +834,8 @@ it they answer `COVERAGE_PRIVILEGE_DENIED`.
 ### `iris_global` 🔒
 
 Read, write, kill, or list IRIS global nodes. Gated — see [Data safety gates](#data-safety-gates).
+`get` and `list` are reads, `set` is write-tier, and `kill` is destructive-tier (it needs
+`destructive_tools_enabled = true` as well).
 
 | Parameter        | Type     | Default | Notes                                                    |
 | ---------------- | -------- | ------- | -------------------------------------------------------- |
@@ -818,9 +866,11 @@ namespace in `namespace`. The same rules apply to `global_preview` and `global_k
 
 ---
 
-### `iris_source_control` ✦
+### `iris_source_control` 🔒
 
-Check lock status, checkout, or execute SCM actions.
+Check lock status, checkout, or execute SCM actions. Needs Atelier REST: on a docker_only or
+NoPWS connection it answers `NOPWS_ATELIER_REQUIRED`. `status` and `menu` are reads; every other
+action is a write (see `Diff` below).
 
 | Parameter        | Type   | Default  | Notes                                                               |
 | ---------------- | ------ | -------- | ------------------------------------------------------------------- |
@@ -833,8 +883,9 @@ Check lock status, checkout, or execute SCM actions.
 | `server`         | string | —        | Named server; omit for default                                      |
 | `namespace`      | string | `"USER"` |                                                                     |
 
-CheckIn is opt-in via `IRIS_SCM_ALLOW_CHECKIN=1`. Disconnect and Reconnect are opt-in via
-`IRIS_SCM_ALLOW_DISCONNECT=1`, a separate switch: turning one on leaves the other off. Both apply
+CheckIn is opt-in via `IRIS_SCM_ALLOW_CHECKIN=1`, and refused as `CHECKIN_BLOCKED` without it.
+Disconnect and Reconnect are opt-in via `IRIS_SCM_ALLOW_DISCONNECT=1`, refused as
+`SCM_ADMIN_BLOCKED` without it; it is a separate switch: turning one on leaves the other off. Both apply
 in `action=execute` and in the `menu` listing, and `check_config` reports each under
 `scm_opt_ins`. Source control answers `UserAction` with a code from 0 to 7. 0 means no dialog is needed, 1 a
 yes/no dialog and 7 a prompt for text (`action=execute` can take that one). 6 is the provider
@@ -864,13 +915,18 @@ iris_source_control(action="menu")   # list available actions
 
 ### Code-edit guard
 
-`iris_execute` rejects any code matching class- or routine-editing patterns. The check
-runs before execution — a compound line mixing innocent data work with one blocked token
-is rejected entirely; nothing executes.
+`iris_execute`, `iris_ws_exec`, `iris_execute_method` and `iris_query` (`mode="write"`, or
+`force`) reject text that reaches class or routine code. The check runs before execution — a
+compound line mixing innocent data work with one blocked token is rejected entirely; nothing
+executes. `iris_execute_method` is judged as `##class(<class>).<method>()`, and `iris_query` through
+the SQL form of the check.
 
-Blocked patterns: `%Dictionary.*Definition`, `$system.OBJ` (Load, Compile, Delete, and
-variants), `%RoutineMgr`, and direct writes to code-storage globals (`^rOBJ`, `^rINDEX`,
-`^%occRoutine`, etc.).
+Blocked patterns: `%Dictionary.*Definition`, `$system.OBJ` / `%SYSTEM.OBJ` (Load, Compile,
+UnCompile, Delete, Import, and variants), `%RoutineMgr`, `%Routine`, the routine-buffer commands
+`ZLOAD`, `ZINSERT`, `ZREMOVE` and `ZSAVE`, and any reference to a code-storage or system global
+(`^oddDEF`, `^rOBJ`, `^rINDEX`, `^ROUTINE`, `^%SYS*`, etc.), reads included. Comments are
+ignored; string literals are scanned. The check is lexical: a name built at run time gets past
+it, and the service account is the boundary that holds.
 
 The error response includes a `matched` field naming the specific token and a
 `remediation` field pointing to the correct tools:
@@ -885,15 +941,23 @@ The guard is non-configurable and applies to all connections. Error code:
 
 ## Search and introspection
 
+Most tools here read through a scratch class that iad compiles on the server and deletes after the
+call. `read_only = "strict"` refuses those: `docs_introspect`, `resolve_dynamic_dispatch`,
+`extract_message_map_routing`, `find_subclass_implementations`, `iris_table_info` and `iris_debug`.
+`iris_symbols`, `iris_search`, `iris_info`, `iris_macro`, `iris_doc_search`, `iris_get_log` and
+`check_config` still answer.
+
 ### `iris_symbols`
 
-Search classes and methods via `%Dictionary`.
+Search class names in `%Dictionary.ClassDefinition`. A plain term is a substring match, `Pkg.*` a
+package prefix, `*` a glob. Returns `symbols` (rows with a `Name` column) and `count`. It lists no
+methods; use `docs_introspect` for those.
 
-| Parameter   | Type   | Default  | Notes                     |
-| ----------- | ------ | -------- | ------------------------- |
-| `query`     | string | —        | **Required.** Search term |
-| `limit`     | int    | `20`     |                           |
-| `namespace` | string | `"USER"` |                           |
+| Parameter   | Type   | Default                | Notes                     |
+| ----------- | ------ | ---------------------- | ------------------------- |
+| `query`     | string | —                      | **Required.** Search term |
+| `limit`     | int    | `20`                   |                           |
+| `namespace` | string | connection's namespace |                           |
 
 ```text
 iris_symbols(query="IRISDemo.*")
@@ -910,7 +974,7 @@ Search `.cls`/`.mac`/`.inc` files on disk by glob pattern. No IRIS connection re
 | ---------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------- |
 | `query`          | string   | —       | **Required.** Search string                                                                                |
 | `workspace_path` | string   | —       | Directory to search, inside the [project directory](#project-directory); defaults to the project directory |
-| `limit`          | int      | `50`    |                                                                                                            |
+| `limit`          | int      | `50`    | Clamped to 1 to 500                                                                                        |
 | `kinds`          | string[] | —       | Filter by symbol kind                                                                                      |
 
 ```text
@@ -921,19 +985,22 @@ iris_symbols_local(query="GetStatus", workspace_path="/home/user/myapp")
 The crawl has a budget: 200,000 directory entries, 32 levels and 10 seconds. A crawl that runs out
 stops and returns `truncated: true` with `truncated_reason` set to `file_budget`, `depth_budget` or
 `time_budget`. Stopping at `limit` is not truncation. A path outside the project directory is
-refused with `HOST_PATH_BLOCKED`.
+refused with `HOST_PATH_BLOCKED`. A `workspace_path` that does not exist returns
+`WORKSPACE_NOT_FOUND`. The response carries `count` and `parse_warnings` (for example
+`DUPLICATE_CLASS`).
 
 ---
 
 ### `docs_introspect`
 
-Deep class inspection: methods, properties, parameters, XData blocks, superclasses.
-Returns `xdata_flow` for BPL and DTL classes showing the step tree.
+Class inspection: methods, with `FormalSpec` parsed into `{name, type, byref, output, default}`
+and `ReturnType`, and properties with their types. For BPL and DTL classes it also returns
+`xdata_flow`, the step tree. It returns no class parameters, XData blocks or superclass list.
 
-| Parameter    | Type   | Default  | Notes         |
-| ------------ | ------ | -------- | ------------- |
-| `class_name` | string | —        | **Required.** |
-| `namespace`  | string | `"USER"` |               |
+| Parameter    | Type   | Default                | Notes         |
+| ------------ | ------ | ---------------------- | ------------- |
+| `class_name` | string | —                      | **Required.** |
+| `namespace`  | string | connection's namespace |               |
 
 ```text
 docs_introspect(class_name="MyApp.BP.PatientProcess")
@@ -946,16 +1013,16 @@ docs_introspect(class_name="Ens.BusinessProcess")
 
 Full-text search within a document scope. Supports regex and category filters.
 
-| Parameter        | Type     | Default  | Notes                                                                        |
-| ---------------- | -------- | -------- | ---------------------------------------------------------------------------- |
-| `query`          | string   | —        | **Required.** Search string                                                  |
-| `documents`      | string[] | —        | **Required.** Scope, e.g. `["MyApp.*.cls"]`; empty triggers `SCOPE_REQUIRED` |
-| `regex`          | bool     | `false`  |                                                                              |
-| `case_sensitive` | bool     | `false`  |                                                                              |
-| `category`       | string   | —        | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"ALL"`                          |
-| `namespace`      | string   | `"USER"` |                                                                              |
-| `limit`          | int      | `200`    | Most matches, 1 to 10000; 200 is Atelier's own default                       |
-| `inline`         | bool     | `false`  | Bypass log store                                                             |
+| Parameter        | Type     | Default                | Notes                                                                        |
+| ---------------- | -------- | ---------------------- | ---------------------------------------------------------------------------- |
+| `query`          | string   | —                      | **Required.** Search string                                                  |
+| `documents`      | string[] | —                      | **Required.** Scope, e.g. `["MyApp.*.cls"]`; empty triggers `SCOPE_REQUIRED` |
+| `regex`          | bool     | `false`                |                                                                              |
+| `case_sensitive` | bool     | `false`                |                                                                              |
+| `category`       | string   | —                      | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"ALL"`                          |
+| `namespace`      | string   | connection's namespace |                                                                              |
+| `limit`          | int      | `200`                  | Most matches, 1 to 10000; 200 is Atelier's own default                       |
+| `inline`         | bool     | `false`                | Bypass log store                                                             |
 
 Namespace-wide grep times out — always provide a `documents` scope.
 
@@ -978,13 +1045,14 @@ iris_search(query="##class\(.*Patient", documents=["MyApp.*.cls"], regex=true)
 
 Namespace discovery: documents, jobs, CSP apps, metadata.
 
-| Parameter   | Type   | Default  | Notes                                                                                                                                      |
-| ----------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `what`      | string | —        | **Required.** `"documents"` \| `"modified"` \| `"namespace"` \| `"metadata"` \| `"jobs"` \| `"csp_apps"` \| `"csp_debug"` \| `"sa_schema"` |
-| `doc_type`  | string | —        | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"CSP"` \| `"ALL"`                                                                             |
-| `name`      | string | —        | For `what=sa_schema`: an XData namespace URL, e.g. `http://www.intersystems.com/deepsee`. Not a cube name                                  |
-| `namespace` | string | `"USER"` |                                                                                                                                            |
-| `inline`    | bool   | `false`  |                                                                                                                                            |
+| Parameter         | Type   | Default                | Notes                                                                                                                                      |
+| ----------------- | ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `what`            | string | —                      | **Required.** `"documents"` \| `"modified"` \| `"namespace"` \| `"metadata"` \| `"jobs"` \| `"csp_apps"` \| `"csp_debug"` \| `"sa_schema"` |
+| `doc_type`        | string | —                      | `"CLS"` \| `"MAC"` \| `"INT"` \| `"INC"` \| `"CSP"` \| `"ALL"`                                                                             |
+| `name`            | string | —                      | For `what=sa_schema`: an XData namespace URL, e.g. `http://www.intersystems.com/deepsee`. Not a cube name                                  |
+| `namespace`       | string | connection's namespace |                                                                                                                                            |
+| `inline`          | bool   | `false`                | Return the document list in the response instead of the log store; capped at 500 documents (`truncated` and `total_count` say so)          |
+| `include_scratch` | bool   | `false`                | `what=documents` only: also list iad's own `IrisDevTmp.*` scratch classes. Hidden otherwise, and `scratch_hidden` counts them              |
 
 ```text
 iris_info(what="namespace")
@@ -992,6 +1060,10 @@ iris_info(what="documents", doc_type="CLS")
 iris_info(what="jobs")
 iris_info(what="sa_schema", name="http://www.intersystems.com/deepsee")
 ```
+
+For `what=documents` the list comes back under a top-level `documents` key. Without `inline` it goes to
+the log store above 30 entries (`IRIS_INLINE_INFO` changes that), and `iris_get_log` reads the rest. With
+`inline=true` it is cut at 500 (`IRIS_INFO_MAX_DOCUMENTS` changes that), and `hint` says how to narrow it.
 
 `what=sa_schema` returns the Studio Assist grammar for that XData namespace. It does not list or describe BI cubes: run `%DeepSee.Utils` `%GetCubeList` and `%GetDimensionList` through `iris_execute` for those. A name that is not a URL is refused with `INVALID_PARAMS`, and a URL with no grammar returns `SA_SCHEMA_NOT_FOUND`. While IRIS is still building a grammar (fresh instance, or a cube class compiled since the last build), iad waits up to ten seconds, then returns `SA_SCHEMA_PENDING`.
 
@@ -1001,7 +1073,9 @@ iris_info(what="sa_schema", name="http://www.intersystems.com/deepsee")
 
 Search the InterSystems documentation site (docs.intersystems.com) through its Algolia index.
 This is the one tool that sends text to a third party: the search text the agent wrote goes to
-that service, with no IRIS credentials or data. It belongs to the `docs` category.
+that service, with no IRIS credentials or data. On first use it also fetches a docs.intersystems.com
+page to read the search key, and answers `DOC_SEARCH_KEY_UNAVAILABLE` if it cannot. It belongs to the
+`docs` category.
 
 | Parameter | Type   | Default | Notes                             |
 | --------- | ------ | ------- | --------------------------------- |
@@ -1010,7 +1084,8 @@ that service, with no IRIS credentials or data. It belongs to the `docs` categor
 | `product` | string | none    | e.g. `"InterSystems IRIS"`        |
 | `hits`    | int    | `5`     | Most hits to return; capped at 10 |
 
-Returns `{query, total_hits, hits: [{title, url, excerpt, breadcrumbs, version, product}]}`.
+Returns `{query, total_hits, hits: [{title, url, excerpt, breadcrumbs, version, product}]}`. An excerpt
+is cut at 600 bytes.
 
 ---
 
@@ -1018,13 +1093,13 @@ Returns `{query, total_hits, hits: [{title, url, excerpt, breadcrumbs, version, 
 
 Inspect `$$$` macros: list, signature, location, definition, expand.
 
-| Parameter   | Type     | Default  | Notes                                                                                   |
-| ----------- | -------- | -------- | --------------------------------------------------------------------------------------- |
-| `action`    | string   | —        | **Required.** `"list"` \| `"signature"` \| `"location"` \| `"definition"` \| `"expand"` |
-| `name`      | string   | —        | Macro name, with or without `$$$`. Required for every action but `list`                 |
-| `args`      | string[] | `[]`     | Arguments for `expand`                                                                  |
-| `includes`  | string[] | —        | Include files to look in, e.g. `["EnsConstants"]`. See below                            |
-| `namespace` | string   | `"USER"` |                                                                                         |
+| Parameter   | Type     | Default                | Notes                                                                                   |
+| ----------- | -------- | ---------------------- | --------------------------------------------------------------------------------------- |
+| `action`    | string   | —                      | **Required.** `"list"` \| `"signature"` \| `"location"` \| `"definition"` \| `"expand"` |
+| `name`      | string   | —                      | Macro name, with or without `$$$`. Required for every action but `list`                 |
+| `args`      | string[] | `[]`                   | Arguments for `expand`                                                                  |
+| `includes`  | string[] | —                      | Include files to look in, e.g. `["EnsConstants"]`. See below                            |
+| `namespace` | string   | connection's namespace |                                                                                         |
 
 System macros such as `$$$OK` resolve without an include. Other macros need the include that defines them. If you leave `includes` out, iad searches every include file in the namespace and answers from the one that defines the macro. The answer names that file in `document` and `line`. If you pass `includes`, iad looks only there.
 
@@ -1044,13 +1119,16 @@ iris_macro(action="expand", name="ISERR", args=["sc"])
 
 ### `iris_table_info`
 
-Inspect a SQL table: storage type, backing globals, optional row count.
+Inspect a SQL table: storage type, backing globals, optional row count. A table projected from a class
+returns `type: "class_projection"` with the class's real global names. A table created by DDL has no
+class, so iad infers the global names from the table name (`^Schema.TableD`, `I`, `C`) and returns
+`type: "ddl_table"`.
 
-| Parameter           | Type   | Default  | Notes                                 |
-| ------------------- | ------ | -------- | ------------------------------------- |
-| `table`             | string | —        | **Required.** `"Schema.Table"` format |
-| `include_row_count` | bool   | `false`  |                                       |
-| `namespace`         | string | `"USER"` |                                       |
+| Parameter           | Type   | Default                | Notes                                 |
+| ------------------- | ------ | ---------------------- | ------------------------------------- |
+| `table`             | string | —                      | **Required.** `"Schema.Table"` format |
+| `include_row_count` | bool   | `false`                |                                       |
+| `namespace`         | string | connection's namespace |                                       |
 
 ```text
 iris_table_info(table="MyApp.Patient")
@@ -1061,15 +1139,18 @@ iris_table_info(table="MyApp.Patient", include_row_count=true)
 
 ### `resolve_dynamic_dispatch`
 
-Resolve `$classmethod`/`##class({var})` polymorphic dispatch to concrete candidate
-classes, with confidence scores.
+List the classes that define a method of this name, as candidates for a dynamic call
+(`$classmethod`, `##class({var})`). It reads no call site. `confidence` depends on the candidate
+count alone: 0.90 for one, 0.75 for 2 to 5, 0.55 for 6 to 20, 0.30 above that. `truncated` is true when
+the count reaches `limit`. The answer is cached for 60 seconds, so a class compiled a moment ago may
+not show.
 
-| Parameter        | Type   | Default  | Notes                                            |
-| ---------------- | ------ | -------- | ------------------------------------------------ |
-| `method_name`    | string | —        | **Required.**                                    |
-| `package_prefix` | string | —        | Restrict candidates to a package, e.g. `"MyApp"` |
-| `limit`          | int    | `50`     |                                                  |
-| `namespace`      | string | `"USER"` |                                                  |
+| Parameter        | Type   | Default                | Notes                                            |
+| ---------------- | ------ | ---------------------- | ------------------------------------------------ |
+| `method_name`    | string | —                      | **Required.**                                    |
+| `package_prefix` | string | —                      | Restrict candidates to a package, e.g. `"MyApp"` |
+| `limit`          | int    | `50`                   |                                                  |
+| `namespace`      | string | connection's namespace |                                                  |
 
 ```text
 resolve_dynamic_dispatch(method_name="ProcessRequest", package_prefix="MyApp")
@@ -1079,12 +1160,17 @@ resolve_dynamic_dispatch(method_name="ProcessRequest", package_prefix="MyApp")
 
 ### `extract_message_map_routing`
 
-Extract a compiled Ensemble `MessageMap` routing table from a BusinessProcess or Router.
+Extract the routing table from a business process or router. A class with a `MessageMap` XData block
+returns its routes. A BPL class returns `kind: "bpl"` with routes taken from its `Call` steps
+(confidence 0.8), and a DTL class returns `kind: "dtl"` with `source_class` and `target_class` and no
+routes. A class that is none of these returns `NOT_FOUND`. The `MessageMap` is read as the first 32,000
+characters of the XData, and routes past that are dropped without a flag. The answer is cached for 60
+seconds.
 
-| Parameter    | Type   | Default  | Notes         |
-| ------------ | ------ | -------- | ------------- |
-| `class_name` | string | —        | **Required.** |
-| `namespace`  | string | `"USER"` |               |
+| Parameter    | Type   | Default                | Notes         |
+| ------------ | ------ | ---------------------- | ------------- |
+| `class_name` | string | —                      | **Required.** |
+| `namespace`  | string | connection's namespace |               |
 
 ```text
 extract_message_map_routing(class_name="MyApp.BP.PatientProcess")
@@ -1094,14 +1180,15 @@ extract_message_map_routing(class_name="MyApp.BP.PatientProcess")
 
 ### `find_subclass_implementations`
 
-Find all concrete subclass implementations of a method across the inheritance hierarchy.
+Find all concrete subclass implementations of a method across the inheritance hierarchy. `limit` caps
+the matches after the hierarchy filter, not the walk. The answer is cached for 60 seconds.
 
-| Parameter      | Type     | Default  | Notes                        |
-| -------------- | -------- | -------- | ---------------------------- |
-| `method_name`  | string   | —        | **Required.**                |
-| `base_classes` | string[] | —        | **Required.** Non-empty list |
-| `limit`        | int      | `100`    |                              |
-| `namespace`    | string   | `"USER"` |                              |
+| Parameter      | Type     | Default                | Notes                        |
+| -------------- | -------- | ---------------------- | ---------------------------- |
+| `method_name`  | string   | —                      | **Required.**                |
+| `base_classes` | string[] | —                      | **Required.** Non-empty list |
+| `limit`        | int      | `100`                  |                              |
+| `namespace`    | string   | connection's namespace |                              |
 
 ```text
 find_subclass_implementations(method_name="OnProcessInput",
@@ -1114,22 +1201,27 @@ find_subclass_implementations(method_name="OnProcessInput",
 
 ### `iris_debug`
 
-Map INT offsets to source lines, fetch error logs, capture error state.
+Map INT offsets to source lines, report a class's source map, and capture `$ZERROR` and `$ZPOSITION`.
 
-| Parameter      | Type   | Default  | Notes                                                                        |
-| -------------- | ------ | -------- | ---------------------------------------------------------------------------- |
-| `action`       | string | —        | **Required.** `"map_int"` \| `"error_logs"` \| `"capture"` \| `"source_map"` |
-| `error_string` | string | —        | For `action=map_int`, e.g. `"^MyApp.Patient.1+42"`                           |
-| `class_name`   | string | —        | For `action=source_map`                                                      |
-| `limit`        | int    | `20`     |                                                                              |
-| `namespace`    | string | `"USER"` |                                                                              |
+| Parameter      | Type   | Default                | Notes                                                                                                       |
+| -------------- | ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `action`       | string | —                      | **Required.** `"map_int"` \| `"error_logs"` \| `"capture"` \| `"source_map"`                                |
+| `error_string` | string | —                      | For `action=map_int`: the IRIS error text with its `<NAME>` prefix, e.g. `"<UNDEFINED>x+3^MyApp.Patient.1"` |
+| `class_name`   | string | —                      | For `action=source_map`                                                                                     |
+| `limit`        | int    | `20`                   | Read by no action                                                                                           |
+| `namespace`    | string | connection's namespace |                                                                                                             |
 
 ObjectScript errors report INT line numbers. `map_int` resolves them to source
-locations.
+locations. A string that does not name a place (`<NAME>label+offset^routine`) returns
+`INVALID_PARAMS`.
+
+`error_logs` returns an empty `logs` list and a note: it does not read the IRIS error log. `capture`
+reads `$ZERROR` and `$ZPOSITION` in the scratch process iad starts for the call, not in the process
+whose error you want.
 
 ```text
-iris_debug(action="map_int", error_string="^MyApp.Patient.1+42^MyApp.Patient")
-iris_debug(action="error_logs", limit=50)
+iris_debug(action="map_int", error_string="<UNDEFINED>x+3^MyApp.Patient.1")
+iris_debug(action="source_map", class_name="MyApp.Patient")
 iris_debug(action="capture")
 ```
 
@@ -1139,11 +1231,14 @@ iris_debug(action="capture")
 
 Retrieve a full result when a tool returns `truncated: true`.
 
-| Parameter | Type   | Default | Notes                                           |
-| --------- | ------ | ------- | ----------------------------------------------- |
-| `id`      | string | —       | Log entry UUID; omit to list all stored entries |
-| `limit`   | int    | —       | Max entries; must be > 0 if provided            |
-| `offset`  | int    | `0`     | Start index into stored results                 |
+| Parameter | Type   | Default | Notes                                                    |
+| --------- | ------ | ------- | -------------------------------------------------------- |
+| `id`      | string | —       | Log entry UUID; omit to list all stored entries          |
+| `limit`   | int    | —       | Page size for one stored result; needs `id`; must be > 0 |
+| `offset`  | int    | `0`     | Start index into that result; needs `id`                 |
+
+An unknown `id` returns `LOG_NOT_FOUND`, and one past its time to live returns `LOG_EXPIRED`. The
+listing without `id` ignores `limit` and `offset`.
 
 ```text
 iris_get_log(id="a1b2c3d4-...")
@@ -1159,31 +1254,33 @@ everything else does not. It makes no IRIS network call, except one `GET /api/at
 service account (sending no code) when `IRIS_SERVICE_USERNAME` is set, to report whether that
 account can log in. Run this first if anything seems misconfigured.
 
-| Field                                                              | What it says                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server_version`, `connected`, `connection_source`, `iris_version` | Which build is running, and how the default server was found: `connection_source` is `config_file`, `env_vars`, `iris_select_container` or `auto_discovered`                                                                                                                                                                                              |
-| `host`, `port`, `namespace`, `container`, `capabilities`           | The resolved default connection and what it can do (`atelier_rest`, `compile_path`, `private_web_server`, `webgateway_url`)                                                                                                                                                                                                                               |
-| `config_file`, `config_watch_path`, `config_loaded_at`             | The file that chose the connection (a file names one only through `host` or `container`), the path iad watches for a new project file (never the operator file), and when it last loaded. A file that holds neither is `config_file_named_no_target`, with a `config_file_warning` saying so and that `connection_source` names what chose the connection |
-| `config_sources`                                                   | `operator_file` (`path`, `loaded`) and `workspace_file` (`path`, `kind`, `named_by`, `trust`, and `changed`/`lift` when trust lapsed or is missing)                                                                                                                                                                                                       |
-| `effective_policy`                                                 | One entry per server, `default` first: each part (`mcpTemplate`, `allow`, `dataPolicy`, `globalBlocklist`, `irisAudit`, `writeTools`, `destructiveTools`, `role`, `compileTimeGate`) as `{value, from, file?, set_aside?}`, where `from` is `launch`, `operator_file`, `trusted_file`, `workspace_file`, `system_mode` or `strict_default`                |
-| `set_aside`                                                        | Everything iad read and did not act on: `{id, kind, setting, server, file, reason, lift}`; see [Set-aside items](connecting.md#set-aside-items)                                                                                                                                                                                                           |
-| `write_tools_enabled`, `write_tools_source`                        | The default server's write tier and what decided it: `operator_env`, `config_file`, `legacy_allow_prod`, `inferred_system_mode`, `inferred_namespace`, `inferred_default` or `fail_closed`                                                                                                                                                                |
-| `destructive_tools_enabled`, `destructive_tools_source`            | The same for the destructive tier                                                                                                                                                                                                                                                                                                                         |
-| `compile_time_gate`                                                | `{enabled, from, file, set_aside}` for the [compile-time gate](connecting.md#compile-time-gate)                                                                                                                                                                                                                                                           |
-| `identity`                                                         | Who the agent's code would run as: `service_account`, `os_user_opt_in` (`enabled`, `source`, `ignored`), `paths` (`http`, `docker_local`, `docker_ssh`, `ws_terminal`), `servers` and the `tools` covered. `http` reports `login` from one `GET /api/atelier/` that sends no code                                                                         |
-| `tls_verify`, `tls`                                                | The default connection's certificate check, and every server's with its `source` (`default`, `launch_env`, `config_file`, `servers_json`, `server_manager`)                                                                                                                                                                                               |
-| `discovery`                                                        | `skipped`: listeners the localhost scan did not send a credential to, with port and reason                                                                                                                                                                                                                                                                |
-| `credentials_withheld`                                             | The environment credentials kept from a host a project file named, and what to do                                                                                                                                                                                                                                                                         |
-| `ungated_tools`                                                    | The tools no category gate judges, an explicit list (`check_config`, which makes no IRIS call). Every other tool has a category; a tool with none is treated as `execute` and `admin` by the environment template and `allow`, so a tool added without a category is blocked, not open                                                                    |
-| `read_only`, `read_only_from`                                      | `strict` or `off`, and what asked for it                                                                                                                                                                                                                                                                                                                  |
-| `telemetry_sink`                                                   | `local` (the default) or `iris`: telemetry always goes to the local file, and `iris` adds the IRIS global where the call's server allows it                                                                                                                                                                                                               |
-| `audit`                                                            | The local audit log: its `path` and whether it keeps `payloads` as `sizes` or `full`                                                                                                                                                                                                                                                                      |
-| `skills`                                                           | Where served skills came from: `override_dir`, `override_kind`, `local_skills`, `ignored_dir` (a project's `skills/skills` left unread)                                                                                                                                                                                                                   |
-| `server_manager`                                                   | Whether Server Manager profiles were found and whether each credential resolved                                                                                                                                                                                                                                                                           |
-| `config_errors`                                                    | Values iad corrected or did not understand, and strict read-only combined with `irisAudit`                                                                                                                                                                                                                                                                |
-| `config_parse_error`                                               | Present when a configuration file does not parse; every IRIS tool then answers `CONFIG_INVALID`                                                                                                                                                                                                                                                           |
-| _(failure count)_                                                  | Present when `irisAudit` emission has failed; the field is named in [connecting.md](connecting.md#irisaudit--opt-in-sysaudit-emission)                                                                                                                                                                                                                    |
-| `fallback_warning`                                                 | Present when the connection came from discovery with no configuration file, so the agent may be attached to the wrong instance                                                                                                                                                                                                                            |
+| Field                                                              | What it says                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server_version`, `connected`, `connection_source`, `iris_version` | Which build is running, and how the default server was found: `connection_source` is `config_file`, `env_vars`, `iris_select_container` or `auto_discovered`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `host`, `port`, `namespace`, `container`, `capabilities`           | The resolved default connection and what it can do (`atelier_rest`, `compile_path`, `private_web_server`, `webgateway_url`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `config_file`, `config_watch_path`, `config_loaded_at`             | The file that chose the connection (a file names one only through `host` or `container`), the path iad watches for a new project file (never the operator file), and when it last loaded. A file that holds neither is `config_file_named_no_target`, with a `config_file_warning` saying so and that `connection_source` names what chose the connection                                                                                                                                                                                                                                                                                                                  |
+| `config_sources`                                                   | `operator_file` (`path`, `loaded`) and `workspace_file` (`path`, `kind`, `named_by`, `trust`, and `changed`/`lift` when trust lapsed or is missing)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `effective_policy`                                                 | One entry per server, `default` among them: each part (`mcpTemplate`, `allow`, `dataPolicy`, `globalBlocklist`, `dataPolicyKillAllowlist`, `irisAudit`, `writeTools`, `destructiveTools`, `role`, `compileTimeGate`) as `{value, from, file?, set_aside?}`, where `from` is `launch`, `operator_file`, `trusted_file`, `workspace_file`, `system_mode`, `strict_default` or, for `writeTools` and `destructiveTools` that strict read-only closed, `read_only_strict`. A part that combines two files (the blocklists, `irisAudit`) lists both in `from`. `compileTimeGate.value` is `"on"` or `"off"`, and `mcpTemplate` carries a `detail` when the system mode chose it |
+| `set_aside`                                                        | Everything iad read and did not act on: `{id, kind, setting, server, file, reason, lift}`; see [Set-aside items](connecting.md#set-aside-items)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `write_tools_enabled`, `write_tools_source`                        | The default server's write tier and what decided it: `read_only_strict`, `operator_env`, `operator_file`, `config_file`, `legacy_allow_prod`, `inferred_system_mode`, `inferred_namespace`, `inferred_default` or `fail_closed`                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `destructive_tools_enabled`, `destructive_tools_source`            | The same for the destructive tier                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `compile_time_gate`                                                | `{enabled, from, file, set_aside}` for the [compile-time gate](connecting.md#compile-time-gate)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `identity`                                                         | Who the agent's code would run as: `service_account`, `os_user_opt_in` (`enabled`, `source`, `ignored`), `paths` (`http`, `docker_local`, `docker_ssh`, `ws_terminal`), `servers` and the `tools` covered. `http` reports `login` from one `GET /api/atelier/` that sends no code                                                                                                                                                                                                                                                                                                                                                                                          |
+| `tls_verify`, `tls`                                                | The default connection's certificate check, and every server's with its `source` (`default`, `launch_env`, `config_file`, `servers_json`, `server_manager`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `discovery`                                                        | `skipped`: listeners the localhost scan did not send a credential to, with port and reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `credentials_withheld`                                             | The reason text for any credential kept from the default server: environment credentials kept from a host a project file named, a Server Manager secret for another endpoint, or a `.vscode` entry with no password                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `ungated_tools`                                                    | The tools no category gate judges, an explicit list (`check_config`, which makes no IRIS call). Every other tool has a category; a tool with none is treated as `execute` and `admin` by the environment template and `allow`, so a tool added without a category is blocked, not open                                                                                                                                                                                                                                                                                                                                                                                     |
+| `read_only`, `read_only_from`                                      | `strict` or `off`, and what asked for it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `scm_opt_ins`                                                      | `{checkin, disconnect}`: whether each source-control opt-in is on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `objectscript_workspace`                                           | The `OBJECTSCRIPT_WORKSPACE` value, or null                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `telemetry_sink`                                                   | `local` (the default) or `iris`: telemetry always goes to the local file, and `iris` adds the IRIS global where the call's server allows it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `audit`                                                            | The local audit log: its `path` and whether it keeps `payloads` as `sizes` or `full`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `skills`                                                           | Where served skills came from: `override_dir`, `override_kind`, `local_skills`, `ignored_dir` (a project's `skills/skills` left unread) and `ignored_hint`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `server_manager`                                                   | Whether Server Manager profiles were found and whether each credential resolved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `config_errors`                                                    | Values iad corrected or did not understand, and strict read-only combined with `irisAudit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `config_parse_error`                                               | Present when a configuration file does not parse; every IRIS tool then answers `CONFIG_INVALID`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| _(failure count)_                                                  | Present when `irisAudit` emission has failed; the field is named in [connecting.md](connecting.md#irisaudit--opt-in-sysaudit-emission)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `fallback_warning`                                                 | Present when the connection came from discovery with no configuration file, so the agent may be attached to the wrong instance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 A call to a project that has a file with loosening settings it has not trusted shows them here
 before anything is refused:
@@ -1200,7 +1297,7 @@ before anything is refused:
       "kind": "workspace_file",
       "named_by": null,
       "trust": "untrusted",
-      "lift": "run `iris-agentic-dev trust /work/app/.iris-agentic-dev.toml` in a terminal"
+      "lift": "run `iris-agentic-dev trust /work/app/.iris-agentic-dev.toml` in a terminal, then restart iad"
     }
   },
   "set_aside": [
@@ -1211,7 +1308,7 @@ before anything is refused:
       "server": "default",
       "file": "/work/app/.iris-agentic-dev.toml",
       "reason": "the file is not trusted",
-      "lift": "run `iris-agentic-dev trust /work/app/.iris-agentic-dev.toml` in a terminal"
+      "lift": "run `iris-agentic-dev trust /work/app/.iris-agentic-dev.toml` in a terminal, then restart iad"
     }
   ]
 }
@@ -1221,41 +1318,50 @@ before anything is refused:
 
 ## Generation
 
-### `iris_generate`
+<a id="iris_generate"></a>
 
-Build a context-rich prompt for generating ObjectScript. Pulls relevant class
-definitions and coding conventions into a structured prompt. No API key required.
+### `iris_generate` 🔒
 
-| Parameter     | Type   | Default   | Notes                          |
-| ------------- | ------ | --------- | ------------------------------ |
-| `description` | string | —         | **Required.** What to generate |
-| `gen_type`    | string | `"class"` | `"class"` \| `"test"`          |
-| `class_name`  | string | —         | Source class for context       |
-| `namespace`   | string | `"USER"`  |                                |
+Build a prompt for generating ObjectScript. With `gen_type="class"` it reads the names of ten
+non-system classes to guess a package prefix; with `gen_type="test"` it reads the methods of
+`class_name`. The rest is a fixed prompt. No API key required. It needs the write tier although it
+only reads and writes nothing.
+
+| Parameter     | Type   | Default                | Notes                                                          |
+| ------------- | ------ | ---------------------- | -------------------------------------------------------------- |
+| `description` | string | —                      | **Required.** What to generate                                 |
+| `gen_type`    | string | `"class"`              | `"class"` \| `"test"`                                          |
+| `class_name`  | string | —                      | The class to write tests for; used only with `gen_type="test"` |
+| `namespace`   | string | connection's namespace |                                                                |
 
 ```text
-iris_generate(description="A REST API handler that validates patient demographics",
-              class_name="MyApp.Patient")
+iris_generate(description="A REST API handler that validates patient demographics")
+iris_generate(description="Cover the happy path", gen_type="test", class_name="MyApp.Patient")
 ```
 
 ---
 
-### `iris_generate_class`
+<a id="iris_generate_class"></a>
 
-Generate a class from a description, store it and compile it. Requires an LLM API key in the
-connection config. The generated text is stored under the name it declares, replacing any class of
+### `iris_generate_class` 🔒
+
+Generate a class from a description, store it and compile it. Requires `IRIS_GENERATE_CLASS_MODEL`
+and the matching key in iad's environment: `ANTHROPIC_API_KEY` for a Claude model, `OPENAI_API_KEY` for
+any other. `IRIS_GENERATE_TIMEOUT` sets the call timeout (default 60 seconds). Without them the call
+fails with `LLM_UNAVAILABLE`. The description is sent to that provider. The generated text is stored under the name it declares, replacing any class of
 that name, and compiled the way `iris_doc` put with `compile` does it: the compile-time gate reads
 the text, the stored `.inc` files it includes are checked, and a superclass IRIS would compile with
 it must be up to date. A refusal comes back as an error result and nothing is compiled. When IRIS
 reports compile errors the model gets them once to fix the class, and the fixed text goes through
 the same checks. The response carries `class_name`, `class_text`, `compiled`, `retried` and
-`compile_errors`.
+`compile_errors`. Model output with no usable class name, or that fails syntax validation, returns
+`INVALID_OUTPUT`. It stores through a scratch class, so `read_only = "strict"` refuses it.
 
-| Parameter     | Type   | Default  | Notes                                                                                          |
-| ------------- | ------ | -------- | ---------------------------------------------------------------------------------------------- |
-| `description` | string | —        | **Required.**                                                                                  |
-| `overwrite`   | bool   | `false`  | Accepted and not read: the generated class replaces a stored class of the same name either way |
-| `namespace`   | string | `"USER"` |                                                                                                |
+| Parameter     | Type   | Default                | Notes                                                                                          |
+| ------------- | ------ | ---------------------- | ---------------------------------------------------------------------------------------------- |
+| `description` | string | —                      | **Required.**                                                                                  |
+| `overwrite`   | bool   | `false`                | Accepted and not read: the generated class replaces a stored class of the same name either way |
+| `namespace`   | string | connection's namespace |                                                                                                |
 
 ```text
 iris_generate_class(description="A %Persistent class storing patient visit records with indexes on PatientID and VisitDate")
@@ -1263,14 +1369,20 @@ iris_generate_class(description="A %Persistent class storing patient visit recor
 
 ---
 
-### `iris_generate_test`
+<a id="iris_generate_test"></a>
 
-Generate `%UnitTest` scaffolding for an existing class.
+### `iris_generate_test` 🔒
 
-| Parameter    | Type   | Default  | Notes         |
-| ------------ | ------ | -------- | ------------- |
-| `class_name` | string | —        | **Required.** |
-| `namespace`  | string | `"USER"` |               |
+Ask the configured model for a `%UnitTest.TestCase` for `class_name`. It needs `IRIS_GENERATE_CLASS_MODEL`
+and a key, as `iris_generate_class` does, and answers `LLM_UNAVAILABLE` without them. It introspects the
+class's methods, then returns `class_name`, `test_class_name`, `test_text` and `introspected`. It stores
+and compiles nothing: put the text with `iris_doc`. Model output that fails syntax validation returns
+`INVALID_OUTPUT`.
+
+| Parameter    | Type   | Default                | Notes         |
+| ------------ | ------ | ---------------------- | ------------- |
+| `class_name` | string | —                      | **Required.** |
+| `namespace`  | string | connection's namespace |               |
 
 ```text
 iris_generate_test(class_name="MyApp.Service")
@@ -1280,26 +1392,32 @@ iris_generate_test(class_name="MyApp.Service")
 
 ## Interoperability
 
-### `iris_production` ✦
+These tools work over HTTP, with no container. With no HTTP route (a NoPWS instance) they run through
+`docker exec`, as `iris_execute` does. Most read through a scratch class that iad compiles on the
+server and deletes after the call, and `read_only = "strict"` refuses those: `iris_production`,
+`iris_production_item`, `iris_production_diff`, `iris_message_body`, `iris_business_rule_info`,
+`iris_credential_manage`, `iris_lookup_manage` and `iris_lookup_transfer`. `iris_interop_query` and
+`iris_credential_list` still answer.
 
-Start, stop, update, check, or recover a production.
+### `iris_production` 🔒
 
-| Parameter         | Type   | Default  | Notes                                                                                                                                 |
-| ----------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `action`          | string | —        | **Required.** `"status"` \| `"start"` \| `"stop"` \| `"update"` \| `"check"` \| `"recover"` \| `"get_autostart"` \| `"set_autostart"` |
-| `production_name` | string | —        | Production class name for `start` and `stop`; defaults to the currently running production                                            |
-| `production`      | string | —        | `set_autostart` only — the class name to autostart. **No other action reads this key**                                                |
-| `timeout`         | int    | `30`     | Seconds; `stop` only                                                                                                                  |
-| `force`           | bool   | `false`  | `stop` only                                                                                                                           |
-| `full`            | bool   | `false`  | `status` only: include per-item state                                                                                                 |
-| `enabled`         | bool   | —        | `set_autostart` only                                                                                                                  |
-| `namespace`       | string | `"USER"` |                                                                                                                                       |
+Start, stop, update, check, or recover a production. `status`, `check` and `get_autostart` read and
+need no write tier. `start`, `stop`, `update`, `recover` and `set_autostart` need the write tier.
+
+| Parameter         | Type   | Default                | Notes                                                                                                                   |
+| ----------------- | ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `action`          | string | `"status"`             | `"status"` \| `"start"` \| `"stop"` \| `"update"` \| `"check"` \| `"recover"` \| `"get_autostart"` \| `"set_autostart"` |
+| `production_name` | string | —                      | `start` only: the production class name. `stop`, `update` and `recover` act on the running production                   |
+| `production`      | string | —                      | `set_autostart` only — the class name to autostart. **No other action reads this key**                                  |
+| `timeout`         | int    | `30`                   | Seconds; `stop` only. `update` always uses 30                                                                           |
+| `force`           | bool   | `false`                | `stop` only. `update` never forces                                                                                      |
+| `enabled`         | bool   | `true`                 | `set_autostart` only; `false` clears the autostart production                                                           |
+| `namespace`       | string | connection's namespace |                                                                                                                         |
 
 `production_name` and `production` are two distinct keys, and each action reads exactly
 one of them. Passing `production` to `start` is silently ignored — the production name
-comes out empty and the call starts nothing.
-
-Actions that modify production state require `IRIS_CONTAINER`.
+goes out empty. With `set_autostart` and no `production`, the running production is used
+(`NO_PRODUCTION` if none runs).
 
 ```text
 iris_production(action="status")
@@ -1310,28 +1428,30 @@ iris_production(action="set_autostart", production="MyApp.Production", enabled=t
 
 ---
 
-### `iris_interop_query` ✦
+<a id="iris_interop_query-"></a>
+
+### `iris_interop_query`
 
 Query production logs, queue depths, or message archive.
 
-| Parameter        | Type            | Default           | Notes                                                                                                                                |
-| ---------------- | --------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `what`           | string          | `"logs"`          | Enum: `"logs"` \| `"queues"` \| `"messages"`                                                                                         |
-| `component`      | string          | —                 | `logs`: filter by business host name                                                                                                 |
-| `log_type`       | string          | `"error,warning"` | `logs` only; comma-separated, see below                                                                                              |
-| `limit`          | int             | `50`              | Applies to `logs` and `messages`                                                                                                     |
-| `source`         | string          | —                 | `messages`: filter by source                                                                                                         |
-| `target`         | string          | —                 | `messages`: filter by target                                                                                                         |
-| `message_class`  | string          | —                 | `messages`: filter by message class                                                                                                  |
-| `session_id`     | int \| string   | —                 | `messages`: one session's messages; decimal string accepted                                                                          |
-| `since_id`       | int \| string   | —                 | `messages`: tail after this header ID                                                                                                |
-| `body_class`     | string          | —                 | `messages`: body class to join, e.g. `Ens.StringContainer`                                                                           |
-| `body_where`     | string          | —                 | `messages`: SQL predicate on the joined body table                                                                                   |
-| `body_select`    | array\<string\> | —                 | `messages`: body-table columns to add to each row                                                                                    |
-| `search_table`   | object          | —                 | `messages`: indexed Search Table search — see below                                                                                  |
-| `acknowledgePhi` | bool            | `false`           | Required with `body_class`, `body_where`, `body_select` or `search_table` when `dataPolicy` is `allow`; `acknowledge_phi` also works |
-| `namespace`      | string          | `"USER"`          |                                                                                                                                      |
-| `server`         | string          | —                 | Named server; omit for default                                                                                                       |
+| Parameter        | Type            | Default                | Notes                                                                                                                                |
+| ---------------- | --------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `what`           | string          | `"logs"`               | Enum: `"logs"` \| `"queues"` \| `"messages"`                                                                                         |
+| `component`      | string          | —                      | `logs`: filter by business host name                                                                                                 |
+| `log_type`       | string          | `"error,warning"`      | `logs` only; comma-separated, see below                                                                                              |
+| `limit`          | int             | `50`                   | Applies to `logs` and `messages`                                                                                                     |
+| `source`         | string          | —                      | `messages`: filter by source                                                                                                         |
+| `target`         | string          | —                      | `messages`: filter by target                                                                                                         |
+| `message_class`  | string          | —                      | `messages`: filter by message class                                                                                                  |
+| `session_id`     | int \| string   | —                      | `messages`: one session's messages; decimal string accepted                                                                          |
+| `since_id`       | int \| string   | —                      | `messages`: tail after this header ID                                                                                                |
+| `body_class`     | string          | —                      | `messages`: body class to join, e.g. `Ens.StringContainer`                                                                           |
+| `body_where`     | string          | —                      | `messages`: SQL predicate on the joined body table                                                                                   |
+| `body_select`    | array\<string\> | —                      | `messages`: body-table columns to add to each row                                                                                    |
+| `search_table`   | object          | —                      | `messages`: indexed Search Table search — see below                                                                                  |
+| `acknowledgePhi` | bool            | `false`                | Required with `body_class`, `body_where`, `body_select` or `search_table` when `dataPolicy` is `allow`; `acknowledge_phi` also works |
+| `namespace`      | string          | connection's namespace | `messages` only; `logs` and `queues` read the connection's namespace                                                                 |
+| `server`         | string          | —                      | Named server; omit for default                                                                                                       |
 
 `log_type` takes any comma-separated subset of `assert`, `error`, `warning`, `info`, `trace`,
 `alert` — the six values of `Ens.Util.Log.Type`, matched case-insensitively. A name that is not one
@@ -1341,12 +1461,20 @@ than quietly widening the query to every severity.
 `search_table` takes `prop` (required), one of `value` or `value_like`, and optional
 `class` and `extent` (default `EnsLib.HL7.SearchTable`).
 
+The body arguments and `search_table` are separate modes: passing both returns `INVALID_PARAMS`.
+`body_where` and `body_select` need `body_class`, and each `body_select` entry must be a plain column
+name. The response carries `body_table` and `sql`. A `search_table` search can answer
+`SEARCH_PROP_NOT_FOUND` (with `available_props`), `SEARCH_TABLE_NOT_FOUND` or `BODY_CLASS_NOT_FOUND`.
+A Search Table indexes only the messages received after it was configured, so a search can match
+nothing for older ones.
+
 A call that names `body_class`, `body_where`, `body_select` or `search_table` reads message
 bodies (a Search Table search returns the indexed field's value, such as a patient identifier taken
 from an HL7 message), so it is a bulk-data call: it is refused with `DATA_POLICY_BLOCKED` unless the target server's `dataPolicy`
 is `allow` (`redact` does not admit it, because the rows are not HL7 text iad could redact).
 Under `allow` each of those four also needs `acknowledgePhi=true`, as `iris_message_body` does, and
-is refused with `PHI_ACK_REQUIRED` without it. An empty `body_select` selects nothing and needs no
+is refused with `PHI_ACK_REQUIRED` without it. The value must be the JSON boolean `true`; the string
+`"true"` does not count. An empty `body_select` selects nothing and needs no
 acknowledgement. Without those arguments the tool lists headers, logs and
 queues under any policy.
 
@@ -1366,15 +1494,19 @@ iris_interop_query(what="messages", source="MyApp.BS.HL7Listener", limit=20)
 
 ### `iris_production_item` 🔒
 
-Enable, disable, or get/set settings on an individual production config item.
+Enable, disable, or get/set settings on an individual production config item. All four actions, `get_settings`
+included, need the write tier. They act on the running production (`NO_PRODUCTION` if none runs), and an
+unknown item returns `ITEM_NOT_FOUND`. `enable`, `disable` and `set_settings` change the live production and
+apply it at once with `UpdateProduction` (10 second timeout, no force); `UPDATE_FAILED` reports a failed
+apply. `get_settings` returns only the settings stored on the item.
 
-| Parameter   | Type                 | Default  | Notes                                                                           |
-| ----------- | -------------------- | -------- | ------------------------------------------------------------------------------- |
-| `action`    | string               | —        | **Required.** `"enable"` \| `"disable"` \| `"get_settings"` \| `"set_settings"` |
-| `item`      | string               | —        | **Required.** Production item name                                              |
-| `settings`  | map\<string,string\> | `{}`     | For `set_settings`                                                              |
-| `namespace` | string               | `"USER"` |                                                                                 |
-| `server`    | string               | —        | Named server; omit for default                                                  |
+| Parameter   | Type                 | Default                | Notes                                                                           |
+| ----------- | -------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+| `action`    | string               | —                      | **Required.** `"enable"` \| `"disable"` \| `"get_settings"` \| `"set_settings"` |
+| `item`      | string               | —                      | **Required.** Production item name                                              |
+| `settings`  | map\<string,string\> | `{}`                   | For `set_settings`                                                              |
+| `namespace` | string               | connection's namespace |                                                                                 |
+| `server`    | string               | —                      | Named server; omit for default                                                  |
 
 Works via Atelier HTTP — no Docker required.
 
@@ -1389,13 +1521,16 @@ iris_production_item(action="disable", item="MyApp.BS.HL7Listener")
 
 ### `iris_production_diff`
 
-Diff the running production config against the last source-controlled version.
+Compare the running production's items with the production class as stored in IRIS: item names,
+classes and `Enabled` flags only, not settings. It needs source control configured for the production
+class and returns `NO_SCM` without it. A production that does not exist returns `PRODUCTION_NOT_FOUND`, and
+none running returns `NO_PRODUCTION`.
 
-| Parameter    | Type   | Default  | Notes                                    |
-| ------------ | ------ | -------- | ---------------------------------------- |
-| `production` | string | —        | Defaults to currently running production |
-| `namespace`  | string | `"USER"` |                                          |
-| `server`     | string | —        | Named server; omit for default           |
+| Parameter    | Type   | Default                | Notes                                    |
+| ------------ | ------ | ---------------------- | ---------------------------------------- |
+| `production` | string | —                      | Defaults to currently running production |
+| `namespace`  | string | connection's namespace |                                          |
+| `server`     | string | —                      | Named server; omit for default           |
 
 ```text
 iris_production_diff()
@@ -1409,14 +1544,14 @@ iris_production_diff(production="MyApp.Production")
 Read a message body by ID. A bulk-data tool: what it returns depends on the target server's
 `dataPolicy`, see [Data safety gates](#data-safety-gates).
 
-| Parameter        | Type   | Default  | Notes                                                                 |
-| ---------------- | ------ | -------- | --------------------------------------------------------------------- |
-| `message_id`     | string | —        | **Required.** `Ens.MessageHeader` ID                                  |
-| `max_bytes`      | int    | `65536`  | Clamped to 1 MB (1048576)                                             |
-| `acknowledgePhi` | bool   | `false`  | Required with `dataPolicy = "allow"`                                  |
-| `dataPolicy`     | string | none     | `block` \| `redact` \| `allow`; omitted means the server's own policy |
-| `namespace`      | string | `"USER"` |                                                                       |
-| `server`         | string | —        | Named server; omit for default                                        |
+| Parameter        | Type   | Default                | Notes                                                                 |
+| ---------------- | ------ | ---------------------- | --------------------------------------------------------------------- |
+| `message_id`     | string | —                      | **Required.** `Ens.MessageHeader` ID                                  |
+| `max_bytes`      | int    | `65536`                | Clamped to 1 MB (1048576)                                             |
+| `acknowledgePhi` | bool   | `false`                | Required with `dataPolicy = "allow"`                                  |
+| `dataPolicy`     | string | none                   | `block` \| `redact` \| `allow`; omitted means the server's own policy |
+| `namespace`      | string | connection's namespace |                                                                       |
+| `server`         | string | —                      | Named server; omit for default                                        |
 
 The policy that applies is the stricter of the server's `dataPolicy` and the call's, so passing
 `allow` here cannot widen what a configuration file restricted, and a call that passes none gets
@@ -1425,14 +1560,14 @@ body). The value is read trimmed and in any case (`Allow` is `allow`); any other
 `INVALID_PARAMS`. `acknowledge_phi` and `data_policy` are accepted for `acknowledgePhi` and
 `dataPolicy`. The result of the policy:
 
-| Policy   | Result                                                                                                                                                                                                 |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `block`  | `PHI_POLICY_BLOCKED`; nothing of the body is returned                                                                                                                                                  |
-| `redact` | An HL7 v2 body with the identifying fields of PID, NK1, GT1, IN1, IN2 and MSH-3 replaced by `[REDACTED]` (list below); any other content (XML, JSON, plain text) is refused with `BODY_NOT_REDACTABLE` |
-| `allow`  | The body, once the call carries `acknowledgePhi: true` (`PHI_ACK_REQUIRED` otherwise)                                                                                                                  |
+| Policy   | Result                                                                                                                                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `block`  | `DATA_POLICY_BLOCKED` when the server's policy is `block`, answered before the tool runs; `PHI_POLICY_BLOCKED` when the call's own `dataPolicy` is `block` on a server set to `redact` or `allow`. Nothing of the body is returned |
+| `redact` | An HL7 v2 body with the identifying fields of PID, NK1, GT1, IN1, IN2 and MSH-3 replaced by `[REDACTED]` (list below); any other content (XML, JSON, plain text) is refused with `BODY_NOT_REDACTABLE`                             |
+| `allow`  | The body, once the call carries `acknowledgePhi: true` (`PHI_ACK_REQUIRED` otherwise)                                                                                                                                              |
 
-`redact` is a field mask, not de-identification. `redacted: true` on a result means the mask ran. It
-replaces these HL7 v2.5 fields with `[REDACTED]` and leaves every other field, segment and line of
+`redact` is a field mask, not de-identification. The result has no `redacted` field; the sign that the
+mask ran is `[REDACTED]` in `body`. It replaces these HL7 v2.5 fields with `[REDACTED]` and leaves every other field, segment and line of
 free text (PV1, OBX, NTE and the rest) as stored; an empty field stays empty:
 
 | Segment | Masked fields                                                                                                                                                                            |
@@ -1443,6 +1578,10 @@ free text (PV1, OBX, NTE and the rest) as stored; an empty field stays empty:
 | GT1     | GT1-2 guarantor number, 3 name, 4 spouse name, 5 address, 6 and 7 phones, 8 birth date, 12 SSN, 16 employer name, 17 employer address, 18 employer phone, 19 employee id, 29 employer id |
 | IN1     | IN1-10 group employee id, 16 insured's name, 18 birth date, 19 address, 36 policy number, 43 sex, 44 employer address, 49 insured's id                                                   |
 | IN2     | IN2-1 insured's employee id, 2 insured's SSN                                                                                                                                             |
+
+The result is `{success, message_id, content_type, body, truncated, actual_size}`, plus
+`max_bytes_clamped: true` when `max_bytes` was cut to 1 MB. Other errors are `INVALID_MESSAGE_ID`,
+`MESSAGE_NOT_FOUND`, `UNSUPPORTED_BODY_CLASS` and `STREAM_READ_ERROR`.
 
 A segment is recognised after blanks, `\x0b` (MLLP start) or `\x1c` in front of its name are set
 aside, and a stray `\x0b` or `\x1c` between segments counts as a segment break.
@@ -1464,12 +1603,12 @@ from before 2012. Each result says which with `kind: "class"` or `kind: "legacy"
 `EnsLib.MsgRouter.RuleAssist`, ...), its context class, and each rule set's rules with their `when`
 conditions and actions. On a legacy rule set it returns condition and action counts only. Earlier versions read the legacy table alone, so it answered `RULE_NOT_FOUND` for every rule class.
 
-| Parameter   | Type   | Default  | Notes                             |
-| ----------- | ------ | -------- | --------------------------------- |
-| `action`    | string | —        | **Required.** `"list"` \| `"get"` |
-| `rule_name` | string | —        |                                   |
-| `namespace` | string | `"USER"` |                                   |
-| `server`    | string | —        | Named server; omit for default    |
+| Parameter   | Type   | Default                | Notes                             |
+| ----------- | ------ | ---------------------- | --------------------------------- |
+| `action`    | string | —                      | **Required.** `"list"` \| `"get"` |
+| `rule_name` | string | —                      |                                   |
+| `namespace` | string | connection's namespace |                                   |
+| `server`    | string | —                      | Named server; omit for default    |
 
 ```text
 iris_business_rule_info(action="list")
@@ -1482,40 +1621,47 @@ iris_business_rule_info(action="get", rule_name="MyApp.RoutingRule")   # the rul
 
 List Ensemble credentials. Passwords are never returned.
 
-| Parameter   | Type   | Default  |
-| ----------- | ------ | -------- |
-| `namespace` | string | `"USER"` |
+| Parameter   | Type   | Default                |
+| ----------- | ------ | ---------------------- |
+| `namespace` | string | connection's namespace |
 
-No other parameters.
+No other parameters, and no `server`: it uses the default server. The list is cut at 100 rows (`truncated` and
+`total_count` say so).
 
 ---
 
 ### `iris_credential_manage` 🔒 ☠
 
-Create, update, or delete an Ensemble credential.
+Create, update, or delete an Ensemble credential. All three actions need the destructive tier. `create` needs both `username` and `password` (`INVALID_PARAMS` without them), `update`
+takes either, and a clash returns `CREDENTIAL_EXISTS` or `CREDENTIAL_NOT_FOUND`. The password travels in the
+`X-IAD-Args` header, never in scratch-class source. It takes no `server`: it uses the default server.
 
-| Parameter   | Type   | Default  | Notes                                                |
-| ----------- | ------ | -------- | ---------------------------------------------------- |
-| `action`    | string | —        | **Required.** `"create"` \| `"update"` \| `"delete"` |
-| `id`        | string | —        | **Required.** Credential ID                          |
-| `username`  | string | —        |                                                      |
-| `password`  | string | —        |                                                      |
-| `namespace` | string | `"USER"` |                                                      |
+| Parameter   | Type   | Default                | Notes                                                |
+| ----------- | ------ | ---------------------- | ---------------------------------------------------- |
+| `action`    | string | —                      | **Required.** `"create"` \| `"update"` \| `"delete"` |
+| `id`        | string | —                      | **Required.** Credential ID                          |
+| `username`  | string | —                      |                                                      |
+| `password`  | string | —                      |                                                      |
+| `namespace` | string | connection's namespace |                                                      |
 
 ---
 
-### `iris_lookup_manage` ☠
+<a id="iris_lookup_manage-"></a>
 
-Read, write, delete, or list Ensemble lookup table entries. Write and delete actions are
-🔒 ☠ gated. Read actions (`get`, `list_keys`, `list_tables`) are unrestricted.
+### `iris_lookup_manage` 🔒 ☠
 
-| Parameter   | Type   | Default  | Notes                                                                              |
-| ----------- | ------ | -------- | ---------------------------------------------------------------------------------- |
-| `action`    | string | —        | **Required.** `"get"` \| `"set"` \| `"delete"` \| `"list_keys"` \| `"list_tables"` |
-| `table`     | string | —        | Table name                                                                         |
-| `key`       | string | —        |                                                                                    |
-| `value`     | string | —        | For `action=set`                                                                   |
-| `namespace` | string | `"USER"` |                                                                                    |
+Read, write, delete, or list Ensemble lookup table entries. `set` and `delete` are 🔒 ☠ gated, and so is
+any unknown `action`. The read actions (`get`, `list_keys`, `list_tables`) need neither the write nor the
+destructive tier, but they still pass the category and template gates, and `list_tables` is cut at 100
+(`truncated`, `total_count`). It takes no `server`: it uses the default server.
+
+| Parameter   | Type   | Default                | Notes                                                                              |
+| ----------- | ------ | ---------------------- | ---------------------------------------------------------------------------------- |
+| `action`    | string | —                      | **Required.** `"get"` \| `"set"` \| `"delete"` \| `"list_keys"` \| `"list_tables"` |
+| `table`     | string | —                      | Table name                                                                         |
+| `key`       | string | —                      |                                                                                    |
+| `value`     | string | —                      | For `action=set`                                                                   |
+| `namespace` | string | connection's namespace |                                                                                    |
 
 A key set to an empty value exists: `get` returns `value: ""`. `get` or `delete` of a key that was
 never set answers `KEY_NOT_FOUND`, and either action on a missing table answers `TABLE_NOT_FOUND`.
@@ -1528,17 +1674,22 @@ iris_lookup_manage(action="get", table="FacilityMap", key="MGH")
 
 ---
 
-### `iris_lookup_transfer`
+<a id="iris_lookup_transfer"></a>
+
+### `iris_lookup_transfer` 🔒 ☠
 
 Export or import an Ensemble lookup table as XML. Import replaces the whole table, so it is in
-the destructive tier (☠); export is a read.
+the destructive tier (☠); export is a read. `export` returns `xml` and `entry_count`, and answers
+`TABLE_NOT_FOUND` for a missing table. `import` needs `xml` (`INVALID_PARAMS` without it, `INVALID_XML` for
+text IRIS cannot read) and writes it to a temporary file on the IRIS host's file system. It takes no
+`server`: it uses the default server.
 
-| Parameter   | Type   | Default  | Notes                                  |
-| ----------- | ------ | -------- | -------------------------------------- |
-| `action`    | string | —        | **Required.** `"export"` \| `"import"` |
-| `table`     | string | —        | **Required.**                          |
-| `xml`       | string | —        | For `action=import`                    |
-| `namespace` | string | `"USER"` |                                        |
+| Parameter   | Type   | Default                | Notes                                  |
+| ----------- | ------ | ---------------------- | -------------------------------------- |
+| `action`    | string | —                      | **Required.** `"export"` \| `"import"` |
+| `table`     | string | —                      | **Required.**                          |
+| `xml`       | string | —                      | For `action=import`                    |
+| `namespace` | string | connection's namespace |                                        |
 
 ---
 
@@ -1551,9 +1702,12 @@ schema tools, Mermaid diagrams, and `resolve_storage` all originate from his des
 ### `global_preview`
 
 Preview the top N subscripts of an IRIS global and mint a confirmation token for a
-subsequent `global_kill`. Returns up to 100 entries, the total subscript count, and a
-`confirm_token` that expires in 5 minutes. The system blocklist and the PHI name gate apply
-before anything is read; a refused preview returns no entries and no token.
+subsequent `global_kill`. Returns up to `count` entries (`{key, value}`), `total_subscripts`
+(how many entries this preview read, so never more than `count`), the `confirm_token` and
+`confirm_expires`; the token expires in 5 minutes. The system blocklist and the PHI name gate apply
+before anything is read; a refused preview returns no entries and no token. A global whose name
+matches the PHI patterns cannot be previewed or killed with these two tools, because neither
+accepts `acknowledgePhi`; use `iris_global`.
 
 | Parameter | Type   | Default | Notes                                          |
 | --------- | ------ | ------- | ---------------------------------------------- |
@@ -1585,13 +1739,15 @@ List all namespaces on the connected IRIS instance.
 
 ### `iris_namespace_create` 🔒 ☠
 
-Create a new namespace and its backing database. Write-gated and destructive-gated.
+Create a namespace that maps its globals to the database `db_path` (default: a database named
+like the namespace) and its routines to a database named like the namespace. Both databases must
+already exist; this tool does not create them. Write-gated and destructive-gated.
 
-| Parameter | Type   | Default | Notes                                        |
-| --------- | ------ | ------- | -------------------------------------------- |
-| `name`    | string | —       | **Required.** Namespace name (A–Z, 0–9, `-`) |
-| `db_path` | string | —       | Database directory path; defaults to `name`  |
-| `server`  | string | —       | Named server; omit for default               |
+| Parameter | Type   | Default | Notes                                                                              |
+| --------- | ------ | ------- | ---------------------------------------------------------------------------------- |
+| `name`    | string | —       | **Required.** A letter, then letters, digits, `_` or `-`; a leading `%` is allowed |
+| `db_path` | string | `name`  | Name of an existing database to use for globals (not a directory path)             |
+| `server`  | string | —       | Named server; omit for default                                                     |
 
 ### `iris_database_list`
 
@@ -1615,10 +1771,13 @@ operations that require a primary.
 **Response fields:** `is_member` (bool), `mirror_name` (string or null),
 `member_type` (string or null — primary/backup/async), `is_primary` (bool).
 
-### `iris_system_performance`
+<a id="iris_system_performance"></a>
+
+### `iris_system_performance` 🔒
 
 Manage IRIS SystemPerformance (pbuttons) profiles, start and poll runs, and locate the report a
-finished run wrote.
+finished run wrote. `start`, `add_profile` and `delete_profile` need the write tier; the other
+modes do not.
 
 | Parameter          | Type    | Default | Notes                                                                                                                         |
 | ------------------ | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -1664,12 +1823,13 @@ a started profile runs to completion, so prefer `test` unless you need a longer 
 
 ### `iris_database_stats`
 
-Show size, free space, and block stats for a specific database directory.
+Show free space and free blocks for one database directory, or all of them. Each row is
+`{directory, free_space_mb, free_blocks}`.
 
-| Parameter | Type   | Default | Notes                                 |
-| --------- | ------ | ------- | ------------------------------------- |
-| `db`      | string | —       | **Required.** Database directory path |
-| `server`  | string | —       | Named server; omit for default        |
+| Parameter | Type   | Default | Notes                                            |
+| --------- | ------ | ------- | ------------------------------------------------ |
+| `db`      | string | —       | Database directory path. Omit for every database |
+| `server`  | string | —       | Named server; omit for default                   |
 
 ### `journal_search`
 
@@ -1728,17 +1888,17 @@ stream still answers with `class`, `size` and `line_count`. Under `allow` the ca
 `acknowledgePhi=true`, as `iris_message_body` does, and is refused with `PHI_ACK_REQUIRED` without
 it.
 
-| Parameter        | Type    | Default  | Notes                                                               |
-| ---------------- | ------- | -------- | ------------------------------------------------------------------- |
-| `oid`            | string  | —        | **Required.** Stream OID                                            |
-| `max_chars`      | integer | `20000`  | Most characters to return from the start, at most `1000000` (min 1) |
-| `namespace`      | string  | `"USER"` | Namespace that contains the stream                                  |
-| `acknowledgePhi` | bool    | `false`  | Required when `dataPolicy` is `allow`; `acknowledge_phi` also works |
-| `server`         | string  | —        | Named server; omit for default                                      |
+| Parameter        | Type    | Default          | Notes                                                               |
+| ---------------- | ------- | ---------------- | ------------------------------------------------------------------- |
+| `oid`            | string  | —                | **Required.** Stream OID                                            |
+| `max_chars`      | integer | `20000`          | Most characters to return from the start, at most `1000000` (min 1) |
+| `namespace`      | string  | the connection's | Namespace that contains the stream                                  |
+| `acknowledgePhi` | bool    | `false`          | Required when `dataPolicy` is `allow`; `acknowledge_phi` also works |
+| `server`         | string  | —                | Named server; omit for default                                      |
 
 ### `my_access`
 
-Show current user, roles, and privileges for the connected session.
+Show the current user's name, full name and roles for the connected session.
 
 | Parameter | Type   | Default | Notes                          |
 | --------- | ------ | ------- | ------------------------------ |
@@ -1760,68 +1920,72 @@ List available HL7 2.x schema versions. Returns `HL7_NOT_AVAILABLE` if
 `EnsLib.HL7.Schema` is absent. Requires HealthShare or IRIS for Health — not present on
 plain IRIS regardless of edition.
 
-| Parameter   | Type   | Default | Notes                          |
-| ----------- | ------ | ------- | ------------------------------ |
-| `namespace` | string | —       | Namespace to list from         |
-| `server`    | string | —       | Named server; omit for default |
+| Parameter   | Type   | Default          | Notes                          |
+| ----------- | ------ | ---------------- | ------------------------------ |
+| `namespace` | string | the connection's | Namespace to list from         |
+| `server`    | string | —                | Named server; omit for default |
 
 ### `hl7_schema_inspect`
 
-Show segment definitions, field names, and data types for a specific HL7 schema version
-and optional segment filter.
+With `segment`, list that segment's fields (`field`, `description`) for a specific HL7 schema
+version. Without it, list the message structure names for the schema.
 
-| Parameter   | Type   | Default | Notes                                        |
-| ----------- | ------ | ------- | -------------------------------------------- |
-| `schema`    | string | —       | **Required.** e.g. `"2.6"`                   |
-| `segment`   | string | —       | Segment name filter, e.g. `"PID"` (optional) |
-| `namespace` | string | —       | Namespace to read the schema from            |
-| `server`    | string | —       | Named server; omit for default               |
+| Parameter   | Type   | Default          | Notes                                        |
+| ----------- | ------ | ---------------- | -------------------------------------------- |
+| `schema`    | string | —                | **Required.** e.g. `"2.6"`                   |
+| `segment`   | string | —                | Segment name filter, e.g. `"PID"` (optional) |
+| `namespace` | string | the connection's | Namespace to read the schema from            |
+| `server`    | string | —                | Named server; omit for default               |
 
 ### `mermaid_class`
 
 Generate a Mermaid class diagram showing inheritance for one class. Walks the `Super`
-hierarchy and strips `%`-prefixed system class names.
+hierarchy up to `depth` levels. A `%` in a class name is written `Pct_` in the diagram, so
+`%Library.Persistent` appears as `Pct_Library.Persistent`. The response is
+`{success, class, depth, diagram}`.
 
-| Parameter   | Type   | Default  | Notes                          |
-| ----------- | ------ | -------- | ------------------------------ |
-| `class`     | string | —        | **Required.** Starting class   |
-| `depth`     | number | `3`      | Levels of `Super` to walk      |
-| `namespace` | string | `"USER"` | Namespace to query             |
-| `server`    | string | —        | Named server; omit for default |
+| Parameter   | Type   | Default          | Notes                                   |
+| ----------- | ------ | ---------------- | --------------------------------------- |
+| `class`     | string | —                | **Required.** Starting class            |
+| `depth`     | number | `3`              | Levels of `Super` to walk (clamped 1–5) |
+| `namespace` | string | the connection's | Namespace to query                      |
+| `server`    | string | —                | Named server; omit for default          |
 
 ### `mermaid_production`
 
-Generate a Mermaid flowchart of an Ensemble/IRIS Interoperability production — hosts,
-connections, and enabled/disabled state.
+Generate a Mermaid flowchart with the production as the root and one node per configured item
+(name and class), each linked to the production; disabled items carry `:::disabled`. It does not
+draw routing between items. The response also has `item_count`.
 
-| Parameter    | Type   | Default  | Notes                               |
-| ------------ | ------ | -------- | ----------------------------------- |
-| `production` | string | —        | **Required.** Production class name |
-| `namespace`  | string | `"USER"` | Namespace that hosts the production |
-| `server`     | string | —        | Named server; omit for default      |
+| Parameter    | Type   | Default          | Notes                               |
+| ------------ | ------ | ---------------- | ----------------------------------- |
+| `production` | string | —                | **Required.** Production class name |
+| `namespace`  | string | the connection's | Namespace that hosts the production |
+| `server`     | string | —                | Named server; omit for default      |
 
 ### `resolve_storage`
 
-Show the storage definition (`^oddDEF` structure) for a persistent class. Helps diagnose
+Return the compiled storage entries for a class: `name`, `type`, `data_location`,
+`id_location` and `index_location` (from `%Dictionary.CompiledStorage`). Helps diagnose
 global layout, extents, and index locations.
 
-| Parameter   | Type   | Default  | Notes                          |
-| ----------- | ------ | -------- | ------------------------------ |
-| `class`     | string | —        | **Required.** Class name       |
-| `namespace` | string | `"USER"` | Namespace to query             |
-| `server`    | string | —        | Named server; omit for default |
+| Parameter   | Type   | Default          | Notes                          |
+| ----------- | ------ | ---------------- | ------------------------------ |
+| `class`     | string | —                | **Required.** Class name       |
+| `namespace` | string | the connection's | Namespace to query             |
+| `server`    | string | —                | Named server; omit for default |
 
 ### `compare_document`
 
 Compare a single document (class, routine, or include file) between two IRIS servers.
 Returns `same: true/false` and a unified diff when different.
 
-| Parameter   | Type   | Default  | Notes                                         |
-| ----------- | ------ | -------- | --------------------------------------------- |
-| `document`  | string | —        | **Required.** Document name, e.g. `MyApp.cls` |
-| `server_a`  | string | —        | **Required.** First server name               |
-| `server_b`  | string | —        | **Required.** Second server name              |
-| `namespace` | string | `"USER"` | Namespace on both servers                     |
+| Parameter   | Type   | Default                | Notes                                         |
+| ----------- | ------ | ---------------------- | --------------------------------------------- |
+| `document`  | string | —                      | **Required.** Document name, e.g. `MyApp.cls` |
+| `server_a`  | string | —                      | **Required.** First server name               |
+| `server_b`  | string | —                      | **Required.** Second server name              |
+| `namespace` | string | `server_a`'s namespace | Namespace on both servers                     |
 
 ### `compare_namespace`
 
@@ -1829,19 +1993,19 @@ Compare all classes in a namespace between two IRIS servers. Lists classes only 
 only in B, and classes present in both that differ. Caps comparison at 200 classes to
 avoid overload — `unchecked_count` reports how many were skipped.
 
-| Parameter   | Type   | Default  | Notes                            |
-| ----------- | ------ | -------- | -------------------------------- |
-| `namespace` | string | `"USER"` | Namespace to compare             |
-| `server_a`  | string | —        | **Required.** First server name  |
-| `server_b`  | string | —        | **Required.** Second server name |
+| Parameter   | Type   | Default                | Notes                            |
+| ----------- | ------ | ---------------------- | -------------------------------- |
+| `namespace` | string | `server_a`'s namespace | Namespace to compare             |
+| `server_a`  | string | —                      | **Required.** First server name  |
+| `server_b`  | string | —                      | **Required.** Second server name |
 
 ### System observability
 
 Five read-only `iris_admin` actions give a real-time view into IRIS internals. All run
 against `%SYS` directly — no external monitoring stack required.
 
-**`view_locks`** — lists all active IRIS locks. Each row shows the lock name, lock type
-(shared/exclusive), the owning process ID, and the caller's job ID. Useful for debugging
+**`view_locks`** — lists all active IRIS locks. Each row has `resource` (the lock name),
+`owner_pid`, `lock_type`, `lock_mode` and `owner_username`. Useful for debugging
 contention during long-running transactions or BPL routes that hold locks across
 `Await` calls.
 
@@ -1849,16 +2013,16 @@ contention during long-running transactions or BPL routes that hold locks across
 iris_admin(action="view_locks")
 ```
 
-**`view_processes`** — shows running IRIS processes. Columns include process ID,
-namespace, routine+label (i.e. where the process is executing), CPU time, and whether
-the process is suspended. The `namespace` parameter narrows results to a single
-namespace. Process user names are redacted in the response (PHI precaution) unless the
-call passes `dataPolicy = "allow"`; the default is `block`, which refuses the call
-outright.
+**`view_processes`** — lists running processes from `%SYS.ProcessQuery`: `pid`, `username`,
+`namespace`, `state`, `client_node_name`, `client_ip` and `routine`. The `namespace` parameter
+narrows results to a single namespace. The server's `dataPolicy` decides what you get: `block`
+(the default) refuses the call with `DATA_POLICY_BLOCKED`, `redact` returns the rows with
+`username`, `client_node_name` and `client_ip` replaced by `[REDACTED]`, and `allow` returns them
+as they are. It is not a call parameter.
 
 ```text
-iris_admin(action="view_processes", dataPolicy="redact")
-iris_admin(action="view_processes", dataPolicy="redact", namespace="MYAPP")
+iris_admin(action="view_processes")
+iris_admin(action="view_processes", namespace="MYAPP")
 ```
 
 **`namespace_mappings`** — returns the global, package, and routine mappings for a
@@ -1870,9 +2034,10 @@ EXIST>` errors that turn out to be mapping gaps.
 iris_admin(action="namespace_mappings", namespace="MYAPP")
 ```
 
-**`database_status`** — calls `SYS.Database:FreeSpace` and returns size, free space, and
-journal state for every database. Pass `name` to narrow to a substring match on
-the database path.
+**`database_status`** — calls `SYS.Database:FreeSpace` and returns, for each database,
+`name`, `directory`, `mounted`, `status`, `free_space_mb`, `read_only` and `mirror_state`
+(`none` unless the database is mirrored). Pass `name` to ask `SYS.Database:FreeSpace` about one
+database; a name that matches none is `DATABASE_NOT_FOUND`.
 
 ```text
 iris_admin(action="database_status")
@@ -1918,13 +2083,16 @@ and the records found so far; a truncated answer has not seen the rest of the fi
 
 ---
 
-### `iris_admin` ☠
+<a id="iris_admin-"></a>
+
+### `iris_admin` 🔒 ☠
 
 List namespaces, databases, users, roles, and web apps. Read actions have no tier gate.
-Write actions need the target server's write tier on. The user, namespace and web application
-actions, `clear_password_change_flag`, `unlock_user` and `fresh_container_setup` also need
-`IRIS_ADMIN_TOOLS=1` in the launch settings, which the handler checks after the tier gate
-(`ADMIN_WRITE_DISABLED`).
+Write actions need the target server's write tier on. Create, update and delete of users,
+namespaces and web applications, and `mirror_failover`, need the destructive tier. Those seven
+actions and the three first-boot actions (`clear_password_change_flag`, `unlock_user` and
+`fresh_container_setup`) also need `IRIS_ADMIN_TOOLS=1` in the launch settings, which the
+handler checks after the tier gate (`ADMIN_WRITE_DISABLED`).
 
 **Read actions** (no env gate):
 
@@ -1936,7 +2104,7 @@ actions, `clear_password_change_flag`, `unlock_user` and `fresh_container_setup`
 | `list_roles`         | —                                                                                                          |
 | `list_webapps`       | `type` (string, optional)                                                                                  |
 | `get_webapp`         | `path` (string, required)                                                                                  |
-| `check_permission`   | `resource` (string, required), `permission` (string, required)                                             |
+| `check_permission`   | `resource` (string, required), `permission` (string, optional, default `USE`)                              |
 | `view_locks`         | —                                                                                                          |
 | `view_processes`     | `namespace` (string, optional)                                                                             |
 | `namespace_mappings` | `namespace` (string, optional)                                                                             |
@@ -1964,13 +2132,6 @@ rather than a no-op. `journal_search` needs `dataPolicy = "allow"` on the connec
 
 | Action                       | Parameters                                                                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_user`                | `username`, `password` (required); `full_name`, `roles` (optional)                                                                                                        |
-| `update_user`                | `username` (required); `password`, `enabled`, `roles` (optional)                                                                                                          |
-| `delete_user`                | `username` (required)                                                                                                                                                     |
-| `create_namespace`           | `name`, `code_database`, `data_database` (all required)                                                                                                                   |
-| `delete_namespace`           | `name` (required)                                                                                                                                                         |
-| `create_webapp`              | `path`, `namespace`, `enabled` (required); `dispatch_class` (optional)                                                                                                    |
-| `delete_webapp`              | `path` (required)                                                                                                                                                         |
 | `clear_password_change_flag` | `username` (default `_SYSTEM`), `password` (default `SYS`), `new_password` (optional, default same as password)                                                           |
 | `unlock_user`                | `username` (required)                                                                                                                                                     |
 | `fresh_container_setup`      | `username` (default `_SYSTEM`), `password` (default `SYS`), `new_password` (optional)                                                                                     |
@@ -1978,9 +2139,16 @@ rather than a no-op. `journal_search` needs `dataPolicy = "allow"` on the connec
 
 **Destructive actions** (require the destructive tier):
 
-| Action            | Parameters                                                                 |
-| ----------------- | -------------------------------------------------------------------------- |
-| `mirror_failover` | `confirm` (bool, required — must be `true`; prevents accidental promotion) |
+| Action             | Parameters                                                                 |
+| ------------------ | -------------------------------------------------------------------------- |
+| `create_user`      | `username`, `password` (required); `full_name`, `roles` (optional)         |
+| `update_user`      | `username` (required); `password`, `enabled`, `roles` (optional)           |
+| `delete_user`      | `username` (required)                                                      |
+| `create_namespace` | `name`, `code_database`, `data_database` (all required)                    |
+| `delete_namespace` | `name` (required)                                                          |
+| `create_webapp`    | `path`, `namespace`, `enabled` (required); `dispatch_class` (optional)     |
+| `delete_webapp`    | `path` (required)                                                          |
+| `mirror_failover`  | `confirm` (bool, required — must be `true`; prevents accidental promotion) |
 
 **Fresh container setup actions** clear the first-boot blockers on a newly-started IRIS
 community container:
@@ -2019,20 +2187,29 @@ iris_admin(action="mirror_failover", confirm=true)
 
 ---
 
-### `iris_containers` ✦
+<a id="iris_containers-"></a>
+
+### `iris_containers` 🔒 ✦
 
 List, select, or start IRIS Docker containers.
 
-| Parameter | Type   | Default | Notes                                                       |
-| --------- | ------ | ------- | ----------------------------------------------------------- |
-| `action`  | string | —       | **Required.** `"list"` \| `"select"` \| `"start"`           |
-| `name`    | string | `""`    | Container name; required for `select`, optional for `start` |
+| Parameter | Type   | Default  | Notes                                                       |
+| --------- | ------ | -------- | ----------------------------------------------------------- |
+| `action`  | string | `"list"` | `"list"` \| `"select"` \| `"start"`                         |
+| `name`    | string | `""`     | Container name; required for `select`, optional for `start` |
 
 Those two are the only parameters this tool reads. `list` scans
 `$OBJECTSCRIPT_WORKSPACE` (falling back to the process working directory) — there is no
 `workspace_root` override. `select` and `start` connect as `_SYSTEM`/`SYS` on the
-`community` edition and take the namespace from the container, so passing `namespace`,
-`username`, `password`, or `edition` has no effect.
+`community` edition, so passing `namespace`, `username`, `password`, or `edition` has no
+effect. `select` uses `IRIS_NAMESPACE` (else `USER`) as the namespace, and re-resolves the write
+and destructive gates for the new container; the response has `write_tools_enabled`. `start` runs
+`idt container up --name <name> --edition community`, and the default name is
+`<project directory name>-iris`.
+
+This is a connection tool: all three actions are judged on the default server. The `live` and
+`test` templates refuse them and an `allow` list needs `admin`. `select` and `start` also need
+the write tier.
 
 ```text
 iris_containers(action="list")
@@ -2078,19 +2255,22 @@ replaces:
 Open a new WebSocket terminal session. Returns a `session` token to pass to subsequent
 calls.
 
-| Parameter   | Type   | Default  | Notes                          |
-| ----------- | ------ | -------- | ------------------------------ |
-| `namespace` | string | `"USER"` | Namespace for the session      |
-| `server`    | string | —        | Named server; omit for default |
+| Parameter   | Type   | Default          | Notes                          |
+| ----------- | ------ | ---------------- | ------------------------------ |
+| `namespace` | string | the connection's | Namespace for the session      |
+| `server`    | string | —                | Named server; omit for default |
 
 The session logs in with the service account's credentials when one is set, and asks IRIS for
 `$USERNAME` once after the prompt; the response carries `identity`. A session whose identity later
-differs from the configured one is refused (`SESSION_IDENTITY_CHANGED`).
+differs from the configured one is refused with `SESSION_IDENTITY_CHANGED` and closed; open a new
+session.
 
-### `iris_ws_exec`
+<a id="iris_ws_exec"></a>
+
+### `iris_ws_exec` 🔒
 
 Execute ObjectScript in an existing session. The session context (variables, open
-devices) persists across calls.
+devices) persists across calls. It needs the write tier, like `iris_execute`.
 
 | Parameter | Type    | Default | Notes                                                                           |
 | --------- | ------- | ------- | ------------------------------------------------------------------------------- |
@@ -2129,7 +2309,9 @@ idempotent: a token that is already closed, or that came from another process, r
 
 ## Learning agent, skills, and knowledge base
 
-### `skill`
+<a id="skill"></a>
+
+### `skill` 🔒 ☠
 
 Manage the learning agent skill registry.
 
@@ -2139,7 +2321,15 @@ Manage the learning agent skill registry.
 | `name`    | string | —       | For `describe`/`forget`                                                           |
 | `query`   | string | —       | For `search`                                                                      |
 
-`action=forget` is ☠ destructive-gated — requires `destructive_tools_enabled = true`.
+`list`, `describe` and `search` are reads. `propose` and any other action need the write tier,
+and `action=forget` is ☠ destructive-gated — requires `destructive_tools_enabled = true`.
+
+`propose` writes a stub skill named `auto-<tool>-<n>` that records the latest tool names; it needs
+at least five calls in the session (`INSUFFICIENT_HISTORY` otherwise). It does not analyze the
+calls.
+
+Set `OBJECTSCRIPT_LEARNING=false` to turn off `skill`, `skill_community`, `kb` and `kb_index`;
+they then return `LEARNING_DISABLED`. The default is on.
 
 Every action runs ObjectScript on the default server through a scratch class, so the default
 server's policy judges the call: `allow` has to list `skill`, `live` and `test` refuse it as
@@ -2150,24 +2340,29 @@ server's policy judges the call: `allow` has to list `skill`, `live` and `test` 
 skill(action="list")
 skill(action="describe", name="objectscript-review")
 skill(action="search", query="status handling")
-skill(action="propose")   # mine recent tool calls into a new skill
+skill(action="propose")   # write a stub skill from the latest tool names
 skill(action="forget", name="outdated-skill")
 ```
 
 ---
 
-### `skill_list`, `skill_search`, `skill_describe`, `skill_forget`
+<a id="skill_list-skill_search-skill_describe-skill_forget"></a>
+
+### `skill_list`, `skill_search`, `skill_describe`, `skill_forget` 🔒 ☠
 
 The same registry as `skill`, one tool per action. `skill_list` and `skill_search` cover the
 skills bundled with the binary (no IRIS needed) and any synthesized ones in `^SKILLS`; each result
 carries `source` (`bundled` or `synthesized`) and `tier`, and the response says how many skills
 each source held, so a zero never means only one place was checked. The bundled copies are what
 the binary embeds. A directory on disk replaces an embedded copy only when it comes from the
-operator; see [skills.md](skills.md#serving-skills-from-a-directory). `skill_forget` is ☠.
+operator; see [skills.md](skills.md#serving-skills-from-a-directory). `skill_list` and `skill_search`
+leave out skills in the `internal` tier; `skill_describe` still returns them by name. Of the four,
+only `skill_forget` is gated: it is ☠.
 
-They read and kill `^SKILLS` through the container's terminal, which is ObjectScript on the default
-server: its template (`live` and `test` refuse them as `execute`), `allow` (`skill`) and write gates
-judge them. When the policy refuses that read, `skill_list`, `skill_search` and `skill_describe`
+They read `^SKILLS` over Atelier SQL and fall back to the container's terminal when the server has
+no Atelier REST; `skill_forget` kills through the terminal and answers `DOCKER_REQUIRED` without a
+container (`IRIS_CONTAINER`). That is ObjectScript on the default server: its template (`live` and
+`test` refuse them as `execute`), `allow` (`skill`) and write gates judge them. When the policy refuses that read, `skill_list`, `skill_search` and `skill_describe`
 still answer from the bundled skills, with `sources.synthesized.searched = false` and
 `sources.synthesized.refused` giving the refusal's `error_code`, `kind` and `lift`. They compile no scratch class, so strict read-only leaves `skill_list`, `skill_search`
 and `skill_describe` answering and refuses `skill_forget` as a destructive call.
@@ -2180,7 +2375,9 @@ and `skill_describe` answering and refuses `skill_forget` as a destructive call.
 | `skill_describe` | `name`    | string | —       | **Required.**                            |
 | `skill_forget`   | `name`    | string | —       | **Required.**                            |
 
-### `skill_community`
+<a id="skill_community"></a>
+
+### `skill_community` 🔒
 
 Browse or install community skills from subscribed GitHub repos. `skill_community_list` lists the
 skills loaded from `--subscribe` packages and takes no parameters.
@@ -2192,11 +2389,17 @@ skills loaded from `--subscribe` packages and takes no parameters.
 
 The `skill_community` dispatcher (both actions) and `agent_info` run on the default server through
 a scratch class and are judged as `skill` does: its `allow`, template and strict rules. The
-registry-only `skill_community_list` is not.
+registry-only `skill_community_list` is not. `install` copies a skill held by a subscribed
+package into `^SKILLS` and needs the write tier; `list` does not. An unknown name is `NOT_FOUND`.
+
+The separate tools `skill_propose`, `skill_optimize`, `skill_share` and
+`skill_community_install` are registered but answer `NOT_IMPLEMENTED`.
 
 ---
 
-### `kb` / `kb_index` / `kb_recall`
+<a id="kb--kb_index--kb_recall"></a>
+
+### `kb` / `kb_index` / `kb_recall` 🔒
 
 Index markdown/text into the IRIS knowledge base, or recall content by keyword.
 
@@ -2236,18 +2439,25 @@ project is skipped and counted in `skipped_outside`. The reply has `truncated` a
 `kb` (both actions) and `kb_index` store and search `^KBCHUNKS` through a scratch class on the
 default server, so that server's policy judges them: `allow` has to list `kb`, `live` and `test`
 refuse them as `execute`, `kb_index` and `kb action=index` need the write tier, and
-`read_only = "strict"` hides them. `kb_recall` reads only the subscribed packages and the local
-registry; no server judges it.
+`read_only = "strict"` hides them. `kb action=index` stores the first 2,000 characters of each
+file, one entry per file name, and `kb action=recall` returns `{file, excerpt}` from what it
+stored. `kb_recall` reads only the knowledge-base items from `--subscribe` packages and the local
+registry; no server judges it. It does not see what `kb_index` or `kb action=index` stored; use
+`kb action=recall` for that. The four dispatchers `skill`, `skill_community`, `kb` and `kb_index`
+are off, answering `LEARNING_DISABLED`, when `OBJECTSCRIPT_LEARNING=false`.
 
 ---
 
 ### `agent_history` / `agent_stats`
 
-Recent tool-call history, and learning agent status. `agent_stats` takes no parameters.
+Recent tool-call history, and learning agent status. `agent_stats` takes no parameters and
+reports `learning_enabled`. `agent_info` returns either view, chosen by `what`.
 
-| Tool            | Parameter | Type | Default |
-| --------------- | --------- | ---- | ------- |
-| `agent_history` | `limit`   | int  | `20`    |
+| Tool            | Parameter | Type   | Default | Notes                                  |
+| --------------- | --------- | ------ | ------- | -------------------------------------- |
+| `agent_history` | `limit`   | int    | `20`    |                                        |
+| `agent_info`    | `what`    | string | —       | **Required.** `"stats"` \| `"history"` |
+| `agent_info`    | `limit`   | int    | `20`    | For `what=history`                     |
 
 ```text
 agent_history(limit=50)
@@ -2265,13 +2475,13 @@ targets where that server's writes are on, read-only mode is not strict and its 
 `subject`, and returns a call that both hold once. `check_config.telemetry_sink` says which is
 set.
 
-| Parameter    | Type   | Default | Notes          |
-| ------------ | ------ | ------- | -------------- |
-| `tool_name`  | string | —       | Filter by tool |
-| `session_id` | string | —       |                |
-| `since`      | string | —       | ISO8601        |
-| `until`      | string | —       | ISO8601        |
-| `limit`      | int    | `500`   |                |
+| Parameter    | Type   | Default | Notes                                     |
+| ------------ | ------ | ------- | ----------------------------------------- |
+| `tool_name`  | string | —       | Filter by tool                            |
+| `session_id` | string | —       | A UUID; anything else is `INVALID_PARAMS` |
+| `since`      | string | —       | ISO8601                                   |
+| `until`      | string | —       | ISO8601                                   |
+| `limit`      | int    | `500`   | Clamped to 5000                           |
 
 ```text
 telemetry_query(tool_name="iris_doc", since="2025-01-01T00:00:00Z")
@@ -2283,10 +2493,10 @@ telemetry_query(tool_name="iris_doc", since="2025-01-01T00:00:00Z")
 
 Export tool calls as `{from, to, via, count, ts}` dispatch-trace records.
 
-| Parameter    | Type   | Default | Notes   |
-| ------------ | ------ | ------- | ------- |
-| `session_id` | string | —       |         |
-| `since`      | string | —       | ISO8601 |
+| Parameter    | Type   | Default | Notes                                     |
+| ------------ | ------ | ------- | ----------------------------------------- |
+| `session_id` | string | —       | A UUID; anything else is `INVALID_PARAMS` |
+| `since`      | string | —       | ISO8601                                   |
 
 ---
 
@@ -2303,9 +2513,10 @@ iris_coverage(mode="run", package="MyApp", test_path="MyApp.Tests", target_pct=8
 iris_test(pattern="MyApp.Tests", coverage=true, coverage_target_pct=80)
 ```
 
-Every response includes `testcoverage_available`. When the
-[TestCoverage](https://github.com/intersystems/TestCoverage) IPM package is installed,
-`cobertura_path` writes Cobertura XML output.
+The `check` and `run` modes include `testcoverage_available`. `cobertura_path` is accepted but
+no file is written; when the [TestCoverage](https://github.com/intersystems/TestCoverage) IPM
+package is not installed, a `run` response carries `cobertura_skipped`, and when it is installed
+the argument has no effect.
 
 **VS Code:** The [InterSystems Testing Manager](https://marketplace.visualstudio.com/items?itemName=intersystems-community.intersystems-testingmanager)
 extension surfaces the same `%UnitTest` classes in the Test Explorer view. Use
@@ -2324,6 +2535,10 @@ can act on before calling the tool.
 | `read_only_hint`   | 52 tools — all query, inspect, list, history, and comparison tools                                                                                   | The tool makes no changes to IRIS state            |
 | `destructive_hint` | 7 tools — `global_kill`, `iris_admin`, `iris_credential_manage`, `iris_lookup_manage`, `iris_namespace_create`, `iris_remove_server`, `skill_forget` | The tool can irreversibly delete or overwrite data |
 
+Many read-only tools run their ObjectScript through a scratch class in the `IrisDevTmp` package
+that iad puts, compiles and deletes within the call. It leaves nothing behind, so those tools keep
+`read_only_hint`; `read_only = "strict"` turns them off.
+
 MCP clients that respect `read_only_hint` can run read-only tools in parallel or in
 background without approval prompts. Clients that respect `destructive_hint` can surface
 an extra confirmation step before calling the destructive tools.
@@ -2340,7 +2555,7 @@ only further restrict the write tier, never expand it.
 ### `write_tools_enabled`
 
 Every write-capable tool returns `WRITE_TOOLS_DISABLED` when the target server's write tier is
-off. Declare it in a configuration file:
+off (`READ_ONLY_STRICT` when strict read-only mode closed it). Declare it in a configuration file:
 
 ```toml
 write_tools_enabled = true      # the default server
@@ -2351,22 +2566,36 @@ write_tools_enabled = true      # the default server
 writeTools = false              # one server
 ```
 
-Editing a file changes the gate on the next tool call, in both directions — no restart. What
-decides the answer, strongest first:
+iad reads the files again on every call. An edit that tightens (writes switched off,
+`read_only = "strict"` added, a stricter template or `allow`) applies on the next tool call. An
+edit to the operator file that loosens (writes switched on, strict removed, a looser template,
+`allow` or `dataPolicy`, the file deleted) is held until you restart iad; `check_config.set_aside`
+lists it as `held_for_restart`. See
+[Editing the operator file while iad runs](connecting.md#editing-the-operator-file-while-iad-runs).
+What decides the answer, strongest first:
 
-1. The launch settings: `IRIS_WRITE_TOOLS_ENABLED=1` or `0` (and the legacy `IRIS_ALLOW_PROD=1`).
-   They outrank every file.
+1. `IRIS_WRITE_TOOLS_ENABLED=1` or `0` in the launch settings. It outranks every file.
 2. The operator file, then the workspace file, combined part by part. A file you have not trusted
    can turn writes **off** but cannot turn them **on**; its `write_tools_enabled = true` is set
    aside until you run `iris-agentic-dev trust`. See
    [Effective policy](connecting.md#effective-policy).
-3. With nothing declared, the server's IRIS system mode: off on Live, on on Development and Test,
-   and for an unset or unreadable mode, off when the namespace looks like production.
+3. The legacy `IRIS_ALLOW_PROD=1` opens the write tier when no launch setting and no file
+   declares one. A file's `write_tools_enabled = false` outranks it.
+4. With nothing declared, the server's IRIS system mode: off on Live, on on Development and Test,
+   and for an unset mode, off when the namespace looks like production. For the default server, an
+   unreadable mode is judged by the namespace the same way.
+
+A server in the pool other than the default starts write-closed: it opens only when you declare
+`[policy.<name>] writeTools = true` or iad reads its system mode as Development or Test.
+`IRIS_WRITE_TOOLS_ENABLED=1` and the top-level `write_tools_enabled = true` open the default
+server and nothing else; `= false` closes every server.
 
 `check_config` reports which decided, per server in `effective_policy` and for the default
 server in `write_tools_source`, so an unexpected answer names its own cause. Strict
-read-only mode (`read_only = "strict"`) goes further and refuses every tool that can write a
-scratch class; see [Strict read-only](connecting.md#strict-read-only-no-scratch-classes).
+read-only mode (`read_only = "strict"`) goes further: it refuses every tool that can write a
+scratch class, and it closes the write and destructive tiers on every server whatever opens them
+(`READ_ONLY_STRICT`, source `read_only_strict`, not `WRITE_TOOLS_DISABLED`); see
+[Strict read-only](connecting.md#strict-read-only-no-scratch-classes).
 
 ### `destructive_tools_enabled`
 
@@ -2376,6 +2605,11 @@ The tools marked ☠ require an additional opt-in. Even with the write tier on, 
 ```toml
 destructive_tools_enabled = true      # or [policy.<server>] destructiveTools = true
 ```
+
+A few tools are destructive only for some arguments: `iris_global` with `action=kill`,
+`iris_lookup_transfer` with `action=import`, `skill` with `action=forget`, `iris_admin`'s create,
+update and delete actions, and `iris_execute` when its code holds a literal `Kill ^name` (the text
+check does not see `Kill @var` or `Xecute`).
 
 Default: `false`, and never inferred — the destructive tier stays off until you declare it, from
 the operator file, a trusted file or `IRIS_DESTRUCTIVE_TOOLS_ENABLED=1`. Declaring it with the
@@ -2396,12 +2630,14 @@ on. (A `compare_document` call that names two servers must pass on both.)
 ```text
 1. configuration valid        — CONFIG_INVALID if a file does not parse
 2. target server resolved     — a server name not in the pool is refused here
-3. write_tools_enabled        — if off, WRITE_TOOLS_DISABLED
+3. write_tools_enabled        — if off, WRITE_TOOLS_DISABLED (READ_ONLY_STRICT under strict)
 4. destructive_tools_enabled  — if off and the tool is ☠, DESTRUCTIVE_TOOLS_DISABLED
+                                (READ_ONLY_STRICT under strict)
 5. read_only = "strict"       — READ_ONLY_STRICT for a scratch-class tool
 6. parameters and namespace   — UNKNOWN_PARAMETER, INVALID_PARAMS
-7. data safety gates          — environment template, bulk-data tools, system globals,
-                                sensitive-named globals, policy.<server>.allow, server role
+7. data safety gates          — code-edit block, environment template, bulk-data tools,
+                                body-read acknowledgement, system globals, sensitive-named
+                                globals, policy.<server>.allow, server role
 8. execute
 ```
 
@@ -2419,8 +2655,13 @@ PHI is Protected Health Information — the patient-identifying data HIPAA gover
 
 Some tools can reach PHI, and some can reach the globals IRIS uses to store its own code
 and configuration. Those calls are checked before they run and refused by default. Four
-checks run in order; the first one that refuses wins. Each is judged against the **target
+checks run in order, after a code-edit block that nothing configures away; the first one that
+refuses wins. Each is judged against the **target
 server** of the call, using its [effective policy](connecting.md#effective-policy).
+
+**0. Code edits.** `iris_execute`, `iris_ws_exec`, `iris_execute_method` and write SQL that would
+create or change a class or routine are refused (`CODE_EDIT_BLOCKED`). Nothing lifts this; use
+`iris_doc` and `iris_compile`.
 
 **1. Environment template.** A server's `mcpTemplate` says what kind of instance it is: `dev`
 permits everything, `test` blocks code execution and compiles, and `live` blocks those plus source
@@ -2429,6 +2670,12 @@ control. When no file declares one, the server's IRIS system mode chooses it (Li
 configuration. Writes count as execution here: `iris_global` with `action=set` or `kill`, and
 `iris_query` with `mode=write`, are treated as execution even though reads from the same
 tools are not. Error code: `ENV_GATE_BLOCKED`.
+
+A server's `allow` list names the tool categories that may run (`compile`, `execute`, `query`,
+`search`, `docs`, `source_control`, `debug`, `admin`, `skill`, `kb`). A tool outside the list is
+refused with `POLICY_GATE`, after the four checks and before the server role. A tool that has no
+category is judged as `execute` and `admin`, so a new tool is blocked, not open;
+`check_config.ungated_tools` lists the exceptions.
 
 **2. Bulk-data tools.** `journal_search`, `iris_message_body` and `stream_inspect` return stored
 message, stream or journal content, so there is no field to inspect before the call. The server's
@@ -2450,18 +2697,22 @@ interoperability config in globals such as `^oddDEF`, `^ROUTINE`, `^%Dictionary*
 start. The list names the code-storage globals an instance holds, as exact names (`^rMAC` for
 routine source, `^rINC` for include source, and the `^odd*` class-dictionary globals), so an
 application global that merely starts the same way, such as `^oddments`, is not blocked. This
-blocklist is hardcoded and cannot be switched off — `globalBlocklist` in your
-config adds to it, never replaces it. The one exception is `dataPolicyKillAllowlist`,
-which exempts named patterns from this check on kill operations only. Error code:
-`SYSTEM_BLOCKLIST`.
+blocklist is hardcoded and cannot be switched off or exempted — `globalBlocklist` in your
+config adds patterns to it, never replaces it. The check applies to every call that names a
+global, whether it reads, writes or kills: `iris_global` get and list and `global_preview` are
+refused too. It does not look inside `iris_query` or `iris_execute`, which carry no global name.
+`dataPolicyKillAllowlist` can exempt patterns you added through `globalBlocklist` from the check
+for an `iris_global` kill; it never exempts a built-in entry. Error code: `SYSTEM_BLOCKLIST`.
 
-**4. Globals whose names suggest PHI.** Reading `^PAPMI*`, `^PAADM*`, `^MRADM*`,
+**4. Globals whose names suggest PHI.** Reading, writing or killing `^PAPMI*`, `^PAADM*`, `^MRADM*`,
 `^ORDER*`, and similar requires `acknowledgePhi: true` on the call. This is a speed bump,
 not a lock — it exists so nobody pulls a patient record into a chat transcript by
 accident. Error code: `PHI_GATE_BLOCKED`.
 
 `iris_message_body` is gated by the stricter of the server's `dataPolicy` and the call's
-`dataPolicy` alone: `block` refuses the call (`PHI_POLICY_BLOCKED`), `allow` requires
+`dataPolicy` alone. A server set to `block` refuses it at step 2 (`DATA_POLICY_BLOCKED`). A call
+that passes `dataPolicy: "block"` to a server that would allow or redact is refused by the
+handler (`PHI_POLICY_BLOCKED`). `allow` requires
 `acknowledgePhi: true` (`PHI_ACK_REQUIRED`), and `redact` returns the body with the standard HL7 v2
 identifying fields replaced by `[REDACTED]`, whatever mix of `\r`, `\n` and `\r\n` ends its segments
 (and whatever blanks, `\x0b` or `\x1c` precede a segment name). Redaction only recognizes HL7 v2, so under `redact` anything
@@ -2475,15 +2726,19 @@ returned as it is.
 `iris_compile` (a local file), `kb` index and `iris_symbols_local` read the disk of the machine iad
 runs on. They are held to one directory, the project directory: `OBJECTSCRIPT_WORKSPACE`, else
 `--workspace`, else the directory of the project file (`.iris-agentic-dev.toml`) found by walking up
-from the working directory, else the working directory. It is made canonical.
+from the working directory (the walk stops at the repository root and never climbs above your
+home directory), else the working directory. It is made canonical.
 
 - A path is allowed when it is inside that directory with symbolic links followed. A link that leads
   out is refused through its target.
 - A path with a `..` segment is refused even when it lands inside. A relative path is taken from the
   working directory.
-- When no project directory is known, every host path is refused (`reason: "no_workspace"`). The
-  filesystem root, the home directory and a directory that does not exist do not count as one; set
-  `OBJECTSCRIPT_WORKSPACE` to the project.
+- When no project directory is known, every host path is refused (`reason: "no_workspace"`). None of
+  these counts as one: the filesystem root, your home directory or a directory that holds it, a
+  directory that does not exist, and the shared locations `/Users`, `/home`, `/tmp`, `/var/tmp`,
+  `/Users/Shared`, `/Users/Public`, `/Volumes`, `/mnt` and `/media`, with a mount point directly
+  under the last three (`/Volumes/Backup`). A project one level further down, such as
+  `/Volumes/work/proj`, works. Set `OBJECTSCRIPT_WORKSPACE` to the project.
 - The refusal is `HOST_PATH_BLOCKED`, a fixed rule, with `reason` set to `outside_workspace`,
   `parent_reference`, `extension` or `no_workspace`. It comes before the file is read. For a file,
   the extension is judged first, so the reply does not say whether a file outside the project exists.
@@ -2508,12 +2763,12 @@ A **refusal** is iad declining a call before IRIS runs anything. Every refusal i
 }
 ```
 
-| `refusal.kind`             | Meaning                                                                                                                                                         | Who lifts it, and `lift`                                                         |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `acknowledgement_required` | The call needs the agent to repeat it with an acknowledgement                                                                                                   | The agent: `lift.argument` is `confirm` or `acknowledgePhi`                      |
-| `operator_limit`           | A setting in the operator file, launch settings or a trusted file stands in the way                                                                             | The operator: `lift` is `{setting}`                                              |
-| `untrusted_setting`        | A loosening setting would have lifted it, but the file holding it is not trusted                                                                                | The operator, by trusting the file: `refusal.set_aside` names the set-aside item |
-| `fixed_rule`               | Nothing in configuration or in the call lifts it (the system blocklist, `SQL_WRITE_BLOCKED`, a source-control write on a `subject` server, the code-edit guard) | Nobody; `lift` is `null`                                                         |
+| `refusal.kind`             | Meaning                                                                                                                                                                  | Who lifts it, and `lift`                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `acknowledgement_required` | The call needs the agent to repeat it with an acknowledgement                                                                                                            | The agent: `lift.argument` is `confirm` or `acknowledgePhi`                      |
+| `operator_limit`           | A setting in the operator file, launch settings or a trusted file stands in the way                                                                                      | The operator: `lift` is `{setting}`                                              |
+| `untrusted_setting`        | A loosening setting would have lifted it, but the file holding it is not trusted                                                                                         | The operator, by trusting the file: `refusal.set_aside` names the set-aside item |
+| `fixed_rule`               | Nothing in configuration or in the call lifts it (the built-in system blocklist, `SQL_WRITE_BLOCKED`, a source-control write on a `subject` server, the code-edit guard) | Nobody; `lift` is `null`                                                         |
 
 A refusal names the setting and never the operator file's path or the edit that lifts it. An agent
 with a file tool that is told "put `write_tools_enabled = true` in `~/.iris-agentic-dev.toml`"
@@ -2533,8 +2788,8 @@ called a refusal.
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POLICY_GATE`                         | Call blocked by per-connection policy — see `allow` in `.iris-agentic-dev.toml`                                                                                                                                                                                                         |
 | `ENV_GATE_BLOCKED`                    | Tool not permitted by this connection's `mcpTemplate` — see [gates](#data-safety-gates)                                                                                                                                                                                                 |
-| `DATA_POLICY_BLOCKED`                 | Bulk-PHI tool called without `dataPolicy = "allow"`                                                                                                                                                                                                                                     |
-| `SYSTEM_BLOCKLIST`                    | Global is on the system blocklist — not bypassable                                                                                                                                                                                                                                      |
+| `DATA_POLICY_BLOCKED`                 | Bulk-PHI tool called without `dataPolicy = "allow"` (`redact` admits `iris_message_body` and `stream_inspect`)                                                                                                                                                                          |
+| `SYSTEM_BLOCKLIST`                    | Global matches the built-in blocklist (a fixed rule: nothing lifts it) or a pattern in the server's `globalBlocklist` (an operator limit; the response has `custom_pattern: true`)                                                                                                      |
 | `INVALID_GLOBAL_NAME`                 | `global_name` / `global` is not a global name — no subscripts, extended references, or spaces in the name                                                                                                                                                                               |
 | `PHI_GATE_BLOCKED`                    | Global name matches a PHI pattern — pass `acknowledgePhi: true`                                                                                                                                                                                                                         |
 | `SCOPE_REQUIRED`                      | `iris_search` called without a document scope — pass a `documents` wildcard list                                                                                                                                                                                                        |
@@ -2566,7 +2821,7 @@ called a refusal.
 | `SQL_ERROR`                           | `iris_query` statement failed; IRIS's message is in `error`                                                                                                                                                                                                                             |
 | `IRIS_RUNTIME_ERROR`                  | `iris_execute` code raised an ObjectScript error; IRIS's text is in `output`                                                                                                                                                                                                            |
 | `CONFIG_INVALID`                      | A configuration file or entry does not parse or validate; the message names the file, line and column                                                                                                                                                                                   |
-| `PHI_POLICY_BLOCKED`                  | `iris_message_body` under `dataPolicy = "block"`                                                                                                                                                                                                                                        |
+| `PHI_POLICY_BLOCKED`                  | `iris_message_body` called with `dataPolicy: "block"` on a server whose own policy is looser (a server set to `block` answers `DATA_POLICY_BLOCKED`)                                                                                                                                    |
 | `PHI_ACK_REQUIRED`                    | `iris_message_body`, `stream_inspect`, or `iris_interop_query` with `body_class`, `body_where`, `body_select` or `search_table`, under `allow` without `acknowledgePhi: true`                                                                                                           |
 | `BODY_NOT_REDACTABLE`                 | Content under `dataPolicy = "redact"` that iad cannot redact (anything but HL7 v2)                                                                                                                                                                                                      |
 | `COMPILE_TIME_EXEC_BLOCKED`           | A document would run code while it compiles — see the [compile-time gate](connecting.md#compile-time-gate)                                                                                                                                                                              |
@@ -2577,7 +2832,11 @@ called a refusal.
 | `SUPERCLASS_CHECK_FAILED`             | The superclass walk before a compile could not run or did not finish, so nothing was compiled                                                                                                                                                                                           |
 | `SUBJECT_CONFIRM_REQUIRED`            | A write on a `subject` server without `confirm: true`                                                                                                                                                                                                                                   |
 | `SUBJECT_SCM_WRITE_BLOCKED`           | A source-control write on a `subject` server; `confirm` does not lift it                                                                                                                                                                                                                |
-| `READ_ONLY_STRICT`                    | A scratch-class tool called under `read_only = "strict"`                                                                                                                                                                                                                                |
+| `READ_ONLY_STRICT`                    | A scratch-class tool, or a write or destructive tool on any server, called under `read_only = "strict"`                                                                                                                                                                                 |
+| `READ_ONLY_STRICT_WITH_AUDIT`         | `read_only = "strict"` together with `irisAudit = true`: the `tool` command refuses every tool that talks to IRIS, and `check_config` reports it (a configuration error, not a refusal)                                                                                                 |
+| `ADMIN_WRITE_DISABLED`                | An `iris_admin` write action called without `IRIS_ADMIN_TOOLS=1` in the launch settings                                                                                                                                                                                                 |
+| `SQL_WRITE_BLOCKED`                   | `iris_query` in read, count or explain mode given a statement that writes. A fixed rule                                                                                                                                                                                                 |
+| `RESPONSE_TOO_LARGE`                  | An IRIS answer over the size cap, `IAD_MAX_RESPONSE_BYTES` in the launch settings                                                                                                                                                                                                       |
 | `NAME_CONFLICT`                       | `iris_add_server` named an existing Server Manager profile                                                                                                                                                                                                                              |
 | `SERVICE_ACCOUNT_*`                   | The agent's code could not run as the service account: `_UNCONFIGURED_FOR_SERVER`, `_WITHHELD`, `_HTTP_DENIED`, `_TERMINAL_DENIED`, `_LOGIN_FAILED`, `_IDENTITY_MISMATCH`, `_INVALID` — see [Troubleshooting](troubleshooting.md#service_account_-errors)                               |
 | `SESSION_IDENTITY_CHANGED`            | A WebSocket session's identity no longer matches the configured service account                                                                                                                                                                                                         |

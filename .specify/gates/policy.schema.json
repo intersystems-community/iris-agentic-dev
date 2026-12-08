@@ -161,7 +161,7 @@
     "spec": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Spec-conformance gate settings: fenced accept blocks in specs/*/tasks.md run as executable acceptance criteria; features whose spec.md Status is Complete are enforced. Optional; absence means all defaults apply (enabled, error, all features, 30s timeout).",
+      "description": "Spec-conformance gate settings: fenced accept blocks in specs/*/tasks.md run as executable acceptance criteria; features whose spec.md Status is Complete are enforced. Optional; absence means all defaults apply (enabled, error, all features, 30 CPU seconds per block).",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -194,7 +194,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 30,
-          "description": "Per-accept-block watchdog seconds; an exceeded budget fails that criterion."
+          "description": "CPU time budget in seconds for one accept block, enforced by the kernel (ulimit -t), per process: a block that uses more fails that criterion, a block that waits uses none of it. Wall-clock time is only a hang guard (ten times this value, at least 300 s): a block with no result by then is stopped and reported inconclusive, neither passed nor failed."
         },
         "snapshot_exclude": {
           "type": "array",
@@ -234,7 +234,7 @@
               "minimum": 1,
               "maximum": 300,
               "default": 30,
-              "description": "Time limit in seconds for one answer of the script; on timeout its process group is stopped and the block runs."
+              "description": "Time limit in wall-clock seconds for one answer of the script; on timeout its process group is stopped and the block runs."
             }
           }
         }
@@ -343,7 +343,7 @@
           "maximum": 86400,
           "default": 600,
           "x-since": "0.5.0",
-          "description": "Time limit in seconds for project gates without their own timeout_s (verify-quality only). A gate over its limit fails and its process group is stopped."
+          "description": "Time limit in wall-clock seconds for project gates without their own timeout_s (verify-quality only). A gate with no result by then is inconclusive, not failed and not passed, and its process group is stopped."
         },
         "test_severity": {
           "type": "string",
@@ -368,13 +368,13 @@
           "type": "string",
           "enum": ["error", "warning", "info"],
           "default": "error",
-          "description": "How a non-zero exit maps: error fails the run, warning and info warn. A timeout or a command that cannot start fails whatever the severity."
+          "description": "How a non-zero exit maps: error fails the run, warning and info warn. A command that cannot start fails whatever the severity; a gate stopped at its time limit is inconclusive whatever the severity."
         },
         "timeout_s": {
           "type": "integer",
           "minimum": 1,
           "maximum": 86400,
-          "description": "Time limit in seconds; default gate_timeout_s, else 600."
+          "description": "Time limit in wall-clock seconds (see gate_timeout_s); default gate_timeout_s, else 600."
         },
         "skip_at": {
           "type": "array",

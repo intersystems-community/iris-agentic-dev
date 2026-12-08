@@ -23,10 +23,12 @@ fi
 #
 # The quality gate runs against the whole working tree (not staged-only),
 # the same tree CI checks out. "If the git boundary passed, CI passes" holds
-# when the working tree matches what is committed: an unstaged fix can let a
-# broken commit pass, and an untracked file can fail a clean one (#305). The
-# hook says so on one line when the two differ. Emergency override:
-# GATES_SKIP=1.
+# when the working tree matches what is committed. A file in the commit
+# that also has unstaged changes is refused: the gate would judge the tree
+# copy and the commit take the staged one, so an unstaged fix let a broken
+# commit pass. Changes to other files and untracked files stay a warning
+# naming them: an untracked file can fail a clean commit (#305). Emergency
+# override: GATES_SKIP=1.
 
 # Every staged path whose content lands in the commit (issue #186):
 # --no-renames lists a rename under its new name (A) instead of as an R
@@ -250,12 +252,44 @@ if [[ -n "$PROTECTED_STAGED" ]]; then
     fi
 fi
 
+# The paths on stdin (one a line) as one line: the first five, then
+# "and N more".
+some_paths() {
+    awk 'NF { n++; if (n <= 5) s = s (n > 1 ? ", " : "") $0 }
+        END { if (n > 5) s = s " and " (n - 5) " more"; print s }'
+}
+
+# The files of this commit that also have unstaged changes, one a line.
+# git reads the index it handed this hook, so `commit -a` and
+# `commit <paths>`, which take the tree copy of what they commit, list
+# none. A submodule counts when its checked-out commit differs from the
+# staged one, not for changes inside it.
+staged_and_unstaged() {
+    awk 'NR == FNR { staged[$0]; next } $0 in staged' \
+        <(git diff --cached --name-only --no-renames 2>/dev/null) \
+        <(git diff --name-only --ignore-submodules=dirty 2>/dev/null) \
+        2>/dev/null || true
+}
+
 # --- Shared quality gate (identical to the agent and CI boundaries) ---
+PARTIAL=""
 if [[ "${GATES_SKIP:-0}" == "1" ]]; then
     echo "gates: GATES_SKIP=1, so the quality gate (verify.sh) did not run" >&2
 elif [[ "$RUNTIME_FALLBACK" -eq 1 ]]; then
     # verify.sh judges a projected tree; this one has none (#316).
     echo "gates: the quality gate (verify.sh) did not run: this worktree has no gates runtime of its own; the checks above used the main worktree's ($RUNTIME)" >&2
+elif [[ -x "$PROJECT_ROOT/.specify/gates/verify.sh" ]] \
+    && PARTIAL="$(staged_and_unstaged)" && [[ -n "$PARTIAL" ]]; then
+    # The gate would pass or fail on the tree copy of these files while
+    # the commit takes the staged copy: a file staged unformatted and then
+    # formatted passed here and failed the same check in CI. Refused
+    # before the gate runs; gating the index itself is not built.
+    echo "BLOCKED: $(grep -c '' <<<"$PARTIAL") file(s) in this commit also have unstaged changes:" >&2
+    awk 'NR <= 10 { print "    " $0 } END { if (NR > 10) print "    and " (NR - 10) " more" }' <<<"$PARTIAL" >&2
+    echo "  The quality gate judges the working tree and the commit takes the index, so it could pass here and fail in CI; it did not run." >&2
+    echo "  git add them, or stash the rest (git stash push --keep-index), then commit again." >&2
+    echo "  A partial commit of one file (git add -p, git commit -p) is this case: stash the unstaged part first." >&2
+    ERRORS=$((ERRORS + 1))
 else
     VERIFY="$PROJECT_ROOT/.specify/gates/verify.sh"
     if [[ -x "$VERIFY" ]]; then
@@ -265,11 +299,20 @@ else
         # temporary one for `commit -a` and `commit <paths>`, so tracked
         # changes left out of the commit count, and so do the untracked
         # files the walk lints (not ignored).
-        TREE_UNSTAGED="$(git diff --name-only 2>/dev/null | wc -l | tr -d ' ' || true)"
-        TREE_UNTRACKED="$(git ls-files --others --exclude-standard --directory --no-empty-directory 2>/dev/null \
-            | wc -l | tr -d ' ' || true)"
-        if [[ "${TREE_UNSTAGED:-0}" -gt 0 || "${TREE_UNTRACKED:-0}" -gt 0 ]]; then
+        # The paths are named, the first five of each kind: with counts
+        # alone the reader had to run git status.
+        TREE_UNSTAGED_PATHS="$(git diff --name-only 2>/dev/null || true)"
+        TREE_UNTRACKED_PATHS="$(git ls-files --others --exclude-standard --directory --no-empty-directory 2>/dev/null || true)"
+        TREE_UNSTAGED=0
+        TREE_UNTRACKED=0
+        [[ -n "$TREE_UNSTAGED_PATHS" ]] && TREE_UNSTAGED="$(grep -c '' <<<"$TREE_UNSTAGED_PATHS")"
+        [[ -n "$TREE_UNTRACKED_PATHS" ]] && TREE_UNTRACKED="$(grep -c '' <<<"$TREE_UNTRACKED_PATHS")"
+        if [[ "$TREE_UNSTAGED" -gt 0 || "$TREE_UNTRACKED" -gt 0 ]]; then
             echo "gates: warning: the gate judges the working tree, not this commit: $TREE_UNSTAGED file(s) with changes outside the commit, $TREE_UNTRACKED untracked path(s)" >&2
+            [[ "$TREE_UNSTAGED" -gt 0 ]] \
+                && echo "  changed outside the commit: $(some_paths <<<"$TREE_UNSTAGED_PATHS")" >&2
+            [[ "$TREE_UNTRACKED" -gt 0 ]] \
+                && echo "  untracked: $(some_paths <<<"$TREE_UNTRACKED_PATHS")" >&2
         fi
         # On a terminal, show a line as each gate and block starts and ends
         # (feature 007): verify.sh appends them to GATES_PROGRESS. A caller
@@ -279,7 +322,16 @@ else
         if [ -t 2 ] && [[ -z "${GATES_PROGRESS+set}" ]]; then
             GATE_ENV=(env GATES_PROGRESS=/dev/stderr)
         fi
-        if ! ${GATE_ENV[@]+"${GATE_ENV[@]}"} "$VERIFY" --boundary git; then
+        VERIFY_RC=0
+        ${GATE_ENV[@]+"${GATE_ENV[@]}"} "$VERIFY" --boundary git || VERIFY_RC=$?
+        if [[ "$VERIFY_RC" -eq 3 ]]; then
+            # No gate failed, but one has no result (stopped at its time
+            # limit or hang guard): not passed, so the commit is refused
+            # all the same.
+            echo "" >&2
+            echo "Quality gate inconclusive at the git boundary (see above): not passed, so the commit is refused. Nothing failed: a gate hung, or the machine was too loaded for it to finish." >&2
+            ERRORS=$((ERRORS + 1))
+        elif [[ "$VERIFY_RC" -ne 0 ]]; then
             echo "" >&2
             echo "Quality gate failed at the git boundary (see above)." >&2
             ERRORS=$((ERRORS + 1))
@@ -294,7 +346,14 @@ if compgen -G "$PROJECT_ROOT/.specify/gates/hooks.local.d/pre-commit/*.sh" >/dev
     if [[ -f "$LLIB" ]] && "$BASH" -n "$LLIB" 2>/dev/null; then
         # shellcheck source=/dev/null disable=SC1090
         source "$LLIB"
-        if ! gates_run_local "$PROJECT_ROOT" pre-commit; then
+        LOCAL_RC=0
+        gates_run_local "$PROJECT_ROOT" pre-commit || LOCAL_RC=$?
+        if [[ "$LOCAL_RC" -eq 2 ]]; then
+            # No rule refused, but one gave no result in time: not passed,
+            # so the commit is refused, and said to be inconclusive.
+            echo "INCONCLUSIVE: $GATES_LOCAL_MSG; not passed, so the commit is refused" >&2
+            ERRORS=$((ERRORS + 1))
+        elif [[ "$LOCAL_RC" -ne 0 ]]; then
             echo "BLOCKED: $GATES_LOCAL_MSG" >&2
             ERRORS=$((ERRORS + 1))
         fi

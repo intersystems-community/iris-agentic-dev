@@ -13569,7 +13569,7 @@ async fn test_production_item_enable_ok_via_wiremock() {
     let mut env_guard = EnvGuard::new();
     use wiremock::MockServer;
     let server = MockServer::start().await;
-    mount_scm_mocks(&server, "OK\n").await;
+    mount_scm_mocks(&server, "\nIAD_VERDICT:OK\n").await;
 
     let _docker_guard = DOCKER_REQUIRED_LOCK
         .lock()
@@ -13599,7 +13599,7 @@ async fn test_production_item_disable_ok_via_wiremock() {
     let mut env_guard = EnvGuard::new();
     use wiremock::MockServer;
     let server = MockServer::start().await;
-    mount_scm_mocks(&server, "OK\n").await;
+    mount_scm_mocks(&server, "\nIAD_VERDICT:OK\n").await;
 
     let _docker_guard = DOCKER_REQUIRED_LOCK
         .lock()
@@ -13623,13 +13623,13 @@ async fn test_production_item_disable_ok_via_wiremock() {
     assert_eq!(v["enabled"].as_bool(), Some(false), "enabled=false: {v}");
 }
 
-/// iris_production_item action=enable → "ERROR:ITEM_NOT_FOUND:..." (interop.rs line 520).
+/// iris_production_item action=enable → `IAD_VERDICT:ERROR:ITEM_NOT_FOUND`, and the message names the item.
 #[tokio::test]
 async fn test_production_item_enable_item_not_found_via_wiremock() {
     let mut env_guard = EnvGuard::new();
     use wiremock::MockServer;
     let server = MockServer::start().await;
-    mount_scm_mocks(&server, "ERROR:ITEM_NOT_FOUND:Item not found: Router\n").await;
+    mount_scm_mocks(&server, "\nIAD_VERDICT:ERROR:ITEM_NOT_FOUND\n").await;
 
     let _docker_guard = DOCKER_REQUIRED_LOCK
         .lock()
@@ -13650,6 +13650,7 @@ async fn test_production_item_enable_item_not_found_via_wiremock() {
         Some("ITEM_NOT_FOUND"),
         "item not found: {v}"
     );
+    assert_eq!(v["error"].as_str(), Some("Item not found: Router"), "{v}");
 }
 
 /// iris_production_item action=get_settings → key=value output (interop.rs lines 563-578).
@@ -13692,7 +13693,7 @@ async fn test_production_item_set_settings_ok_via_wiremock() {
     let mut env_guard = EnvGuard::new();
     use wiremock::MockServer;
     let server = MockServer::start().await;
-    mount_scm_mocks(&server, "OK\n").await;
+    mount_scm_mocks(&server, "\nIAD_VERDICT:OK\n").await;
 
     let _docker_guard = DOCKER_REQUIRED_LOCK
         .lock()

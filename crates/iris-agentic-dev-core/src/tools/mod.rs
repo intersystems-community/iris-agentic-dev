@@ -579,7 +579,7 @@ pub fn translate_sql_macros(code: &str) -> TranslationResult {
                 // Unknown — leave unchanged with warning
                 warnings.push(format!(
                     "&sql({}) at macro #{} was not translated — unrecognized SQL statement type.",
-                    &sql_content[..sql_content.len().min(50)],
+                    sql_content.chars().take(50).collect::<String>(),
                     rs_counter
                 ));
                 output.push_str(&format!("&sql({})", sql_content));
@@ -6454,7 +6454,7 @@ impl IrisTools {
     }
 
     #[tool(
-        description = "Generate an ObjectScript class from a natural language description, store it and compile it (the compile-time gate, stored-include and superclass checks of iris_doc put with compile apply; a refusal is an error result). Requires IRIS_GENERATE_CLASS_MODEL + OPENAI_API_KEY env vars. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
+        description = "Generate an ObjectScript class from a natural language description, store it and compile it (the compile-time gate, stored-include and superclass checks of iris_doc put with compile apply; a refusal is an error result). Requires IRIS_GENERATE_CLASS_MODEL, plus ANTHROPIC_API_KEY for a Claude model or OPENAI_API_KEY for any other. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
         output_schema = output_schemas::oneof_output_schema::<IrisGenerateClassResponse>()
     )]
     async fn iris_generate_class(
@@ -6466,10 +6466,7 @@ impl IrisTools {
             RETRY_TEMPLATE,
         };
         let llm = LlmClient::from_env().ok_or_else(|| {
-            McpError::invalid_request(
-                "LLM_UNAVAILABLE: Set IRIS_GENERATE_CLASS_MODEL and OPENAI_API_KEY",
-                None,
-            )
+            McpError::invalid_request(LlmClient::unavailable_message_from_env(), None)
         })?;
 
         let class_text = llm
@@ -6556,7 +6553,7 @@ impl IrisTools {
     }
 
     #[tool(
-        description = "Generate a %UnitTest.TestCase for an existing ObjectScript class. Introspects the class first. Requires IRIS_GENERATE_CLASS_MODEL + OPENAI_API_KEY. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
+        description = "Generate a %UnitTest.TestCase for an existing ObjectScript class. Introspects the class first. Requires IRIS_GENERATE_CLASS_MODEL, plus ANTHROPIC_API_KEY for a Claude model or OPENAI_API_KEY for any other. `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
         output_schema = output_schemas::oneof_output_schema::<IrisGenerateTestResponse>()
     )]
     async fn iris_generate_test(
@@ -6567,10 +6564,7 @@ impl IrisTools {
             extract_class_name, validate_cls_syntax, LlmClient, GENERATE_TEST_SYSTEM,
         };
         let llm = LlmClient::from_env().ok_or_else(|| {
-            McpError::invalid_request(
-                "LLM_UNAVAILABLE: Set IRIS_GENERATE_CLASS_MODEL and OPENAI_API_KEY",
-                None,
-            )
+            McpError::invalid_request(LlmClient::unavailable_message_from_env(), None)
         })?;
 
         let introspection_context = if let Some(iris) = self.target_conn_opt()?.as_deref() {
@@ -10756,6 +10750,28 @@ mod tests {
             result.warnings
         );
         assert!(result.translated_code.contains("&sql(EXEC stored_proc)"));
+    }
+
+    #[test]
+    fn translate_sql_unknown_type_warning_cuts_on_a_char_boundary() {
+        // #210: the warning quotes the first 50 characters of the SQL text. A byte slice panicked
+        // when byte 50 fell inside a multi-byte character ('名' is bytes 49..52 here).
+        let sql = "DECLARE C CURSOR FOR SELECT 氏名氏名氏名氏名氏名氏名氏名氏名 FROM T";
+        assert!(
+            !sql.is_char_boundary(50),
+            "the case must put byte 50 inside a character"
+        );
+        let input = format!("  &sql({sql})\n  Write \"done\",!");
+        let result = translate_sql_macros(&input);
+        assert!(result.found);
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        let quoted: String = sql.chars().take(50).collect();
+        assert!(
+            result.warnings[0].contains(&format!("&sql({quoted})")),
+            "the warning quotes the first 50 characters: {:?}",
+            result.warnings
+        );
+        assert!(result.translated_code.contains(&format!("&sql({sql})")));
     }
 
     // ── &sql translation: SELECT without SELECT keyword in col list ───────────

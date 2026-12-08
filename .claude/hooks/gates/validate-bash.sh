@@ -72,7 +72,9 @@ sed() { LC_ALL=C command sed "$@"; }
 tr() { LC_ALL=C command tr "$@"; }
 grep() { LC_ALL=C command grep "$@"; }
 
-INPUT=$(cat /dev/stdin)
+# Plain cat reads fd 0 itself. `cat /dev/stdin` opens a path, which fails
+# on Linux (ENXIO) when the input arrives over a UNIX socket.
+INPUT=$(cat)
 DEGRADED=""
 if command -v jq >/dev/null 2>&1 && printf '%s' "$INPUT" | jq -e . >/dev/null 2>&1; then
     COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty')
@@ -93,6 +95,15 @@ if [[ -z "$COMMAND" ]]; then
     exit 0
 fi
 LROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+LREAL="$(cd "$LROOT" 2>/dev/null && pwd -P)" || LREAL=""
+# The session's working directory: Claude Code keeps the Bash directory
+# between calls and sends it as cwd.
+if [[ -z "$DEGRADED" ]]; then
+    CWD="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)"
+else
+    CWD="$(raw_field cwd || true)"
+fi
+[[ -n "$CWD" ]] || CWD="$LROOT"
 
 BLOCKED=""
 
@@ -105,6 +116,10 @@ BLOCKED=""
 # changes files; a redirect is read from BCMD, so `grep x > <protected
 # path>` still asks. A command whose quoting the tokenizer cannot follow
 # exactly, or that also runs a shell, eval or xargs, is left as it is.
+# mode=f serves the force-push rules: besides that text it blanks the value
+# of a `git push` -o or --push-option (FCMD below). mode=k serves the
+# secret-file question: it blanks only the key path an ssh, scp, sftp or
+# curl command takes as its identity (KCMD below).
 inert_awk() {
     cat <<'AWK'
     # mode=b: the command with literal commit messages (and gh bodies,
@@ -114,9 +129,88 @@ inert_awk() {
     # command substitution other than the quoted heredoc, a heredoc, a
     # comment) and a command that feeds a shell, eval or xargs print the
     # command unchanged.
+    # mode=f: as mode=b, and the value of a `git push` -o / --push-option
+    # blanked, which is text for the server, not a push argument.
+    # mode=k: only the identity file of ssh, scp or sftp (-i <path>,
+    # -o IdentityFile=<path>, before the destination) and the client
+    # certificate or key of curl (--cert, --key, -E <path>) blanked: the
+    # program authenticates with the file, the command prints none of it.
     # The last path component; split, as sub(/.*\//) is quadratic on a
     # long word in BWK awk (macOS, #231).
     function base(w,    n, p) { n = split(w, p, "/"); return n ? p[n] : "" }
+    # pushopt <word as written>: the word to print for an argument of
+    # `git push`. An attached value (-o<v>, -uo<v>) becomes
+    # --push-option='', so no bare -o is left to take the next word; the
+    # value of --repo, --receive-pack or --exec is kept as it is, and is
+    # not read as an option. git also takes a unique prefix of a long
+    # option (--rep is --repo), and a word the shell expands may be one:
+    # after a long option this does not know, or an expanded word, nothing
+    # more is blanked.
+    function pushopt(o,    k, h) {
+        if (pov) { k = pov; pov = 0; return k == 1 ? "''" : o }
+        if (pdd) return o
+        if (wt == "--") { pdd = 1; return o }
+        if (wt == "--push-option") { pov = 1; return o }
+        if (wt == "--repo" || wt == "--receive-pack" || wt == "--exec") { pov = 2; return o }
+        if (wt ~ /^--push-option=/) return "--push-option=''"
+        if (!wlit) { pdd = 1; return o }
+        if (wt ~ /^--/ && wt !~ /=/ \
+            && wt !~ /^--(all|branches|mirror|tags|delete|prune|dry-run|porcelain|force|force-with-lease|force-if-includes|follow-tags|no-follow-tags|atomic|no-atomic|signed|no-signed|set-upstream|thin|no-thin|quiet|verbose|progress|no-progress|verify|no-verify|ipv4|ipv6|no-recurse-submodules)$/) {
+            pdd = 1; return o
+        }
+        if (wt ~ /^-[ufdnvq46]*o/) {
+            k = index(wt, "o"); h = substr(wt, 1, k - 1)
+            if (k == length(wt)) { pov = 1; return o }
+            return (h == "-" ? "" : h " ") "--push-option=''"
+        }
+        return o
+    }
+    # keyopt <word as written>: the word to print for an argument of
+    # ssh, scp, sftp or curl. The options are read as the program reads
+    # them, from its own option letters (KF: flags, KA: with a value), and
+    # reading stops at the destination, at an option this does not know
+    # and at a word the shell expands, so `ssh host base64 -i k.pem` and
+    # `ssh $OPTS -i k.pem` keep their words. For curl the word after
+    # --cert, --key or -E counts when the option cannot itself be the
+    # value of the word before it (`curl -o --key -d@k.pem`), up to a
+    # `--`, after which curl reads every word as a URL. A value counts
+    # only as one plain word: with a glob, a brace, a variable or ~user
+    # the shell may make several of it, and `scp -i *.pem host:` would
+    # copy every key but the first (keyplain).
+    function keyplain(v) {
+        if (v ~ /[]*?[{}$`]/ || index(v, "\\")) return 0
+        return v !~ /^~/ || v ~ /^~\//
+    }
+    function keyopt(o,    l, q, rest, v) {
+        if (cmd == "curl") {
+            if (kstop) return o
+            if (kv) { kv = 0; return (wt ~ /^-/ || !keyplain(wt)) ? o : "''" }
+            if (wt == "--") { kstop = 1; return o }
+            if ((wt == "--cert" || wt == "--key" || wt == "-E") \
+                && (prev !~ /^-/ || prev ~ /^-[sSfLkvIiOgN46]+$/ \
+                    || prev ~ /^--(silent|show-error|fail|location|insecure|verbose|compressed)$/)) kv = 1
+            return o
+        }
+        if (cmd !~ /^(ssh|scp|sftp)$/ || kstop) return o
+        if (kv) {
+            v = kv; kv = 0
+            if (!keyplain(wt)) return o
+            if (v == 2 || (v == 3 && tolower(wt) ~ /^identityfile=/)) return "''"
+            return o
+        }
+        if (wt !~ /^-[A-Za-z0-9]/ || !wlit) { kstop = 1; return o }
+        for (q = 2; q <= length(wt); q++) {
+            l = substr(wt, q, 1)
+            if (index(KA[cmd], l)) {
+                rest = substr(wt, q + 1)
+                if (rest == "") kv = (l == "i") ? 2 : (l == "o") ? 3 : 1
+                else if (keyplain(rest) && (l == "i" || (l == "o" && tolower(rest) ~ /^identityfile=/))) return "''"
+                return o
+            }
+            if (!index(KF[cmd], l)) { kstop = 1; return o }
+        }
+        return o
+    }
     function endword(   o) {
         if (!inw) return
         o = rw
@@ -127,6 +221,10 @@ inert_awk() {
             if (pend) pend = 0
             else if (wt ~ /^(-C|-c|--git-dir|--work-tree|--namespace)$/) pend = 1
             else if (wt !~ /^-/) sub_ = wt
+        } else if (mode == "f" && sub_ == "push") {
+            o = pushopt(o)
+        } else if (mode == "k") {
+            o = keyopt(o)
         } else if (sub_ == "commit" && wlit) {
             if (prev ~ /^-[a-zA-Z]*m$/ || prev == "--message") o = "''"
             else if (wt ~ /^--message=/) o = "--message=''"
@@ -146,6 +244,7 @@ inert_awk() {
         if (cmd ~ /^(grep|egrep|fgrep|cat|head|tail|wc|ls|stat|diff|cmp|echo|printf|type|which|cd|pushd|popd|true)$/)
             for (k = s0; k <= np; k++) ro[k] = 1
         s0 = np + 1; cmd = ""; sub_ = ""; pend = 0; prev = ""; redir = 0
+        pov = 0; pdd = 0; kv = 0; kstop = 0
     }
     function emit(c) { pc[++np] = c }
     # A "$(cat <<'X' ... X)" heredoc at position p of s: its end, or 0.
@@ -181,6 +280,12 @@ inert_awk() {
         }
         # Characters from an array split once, runs of plain ones copied
         # with one substr: substr per character is quadratic in BWK awk.
+        # The option letters of OpenSSH's ssh, scp and sftp (mode=k). scp
+        # and sftp -S name a program that is run with the identity
+        # options, so it is left out and stops the reading.
+        KF["ssh"] = "46AaCfGgKkMNnqsTtVvXxYy"; KA["ssh"] = "BbcDEeFIiJLlmOoPpQRSWw"
+        KF["scp"] = "346ABCOpqRrsTv"; KA["scp"] = "cDFiJloPX"
+        KF["sftp"] = "46AaCfNpqrv"; KA["sftp"] = "BbcDFiJloPRsX"
         n = split(s, ch, ""); i = 1; wlit = 1; s0 = 1
         while (i <= n) {
             c = ch[i]
@@ -304,9 +409,18 @@ AWK
 # prefix such as /bin/rm is fine), so "brainstorm /" does not match. Two
 # rules over each rm command segment:
 #   1. root, root wildcard, or home as a complete argument -- always blocked;
-#   2. any other absolute path -- blocked unless under a temp root (/tmp,
-#      /private/tmp, /var/folders, /private/var/folders, $TMPDIR), so
-#      `rm -rf /tmp/build` is fine while `rm -rf /var/data` is not.
+#   2. any other absolute, ~/ or $HOME/ path -- blocked unless under a
+#      temp root (/tmp, /private/tmp, /var/folders, /private/var/folders,
+#      $TMPDIR), so `rm -rf /tmp/build` is fine while `rm -rf /var/data`
+#      is not;
+#   3. a relative path -- resolved against the session's working directory
+#      (the input cwd) and each `cd` before it in the command, `..`
+#      included, and blocked when the result is outside the project, the
+#      repository the session is in and the temp roots, so `cd /var && rm
+#      -rf data` and `rm -rf ../../data` are refused like `rm -rf
+#      /var/data`, while `cd src && rm -rf build` runs. After a `cd` it
+#      cannot follow (`cd "$D"`, `cd -`, popd) a relative target asks. A
+#      target that starts with a variable is not resolved.
 # Both read RMCMD, the command without its data (#218, #205): quoted
 # heredoc bodies, literal commit messages and gh bodies are left out, a
 # backtick ends a segment, and a redirect target (`grep -n rm x >
@@ -349,10 +463,191 @@ if [[ -z "$BLOCKED" ]]; then
             case "$_arg" in
                 /tmp/?* | /private/tmp/?* | /var/folders/?* | /private/var/folders/?*) ;;
                 '$TMPDIR'/?* | '${TMPDIR}'/?*) ;;
-                /*) BLOCKED="Destructive rm command on an absolute path outside the temp directories ($_arg)" ;;
+                /* | '~'/?* | '$HOME'/?* | '${HOME}'/?*)
+                    BLOCKED="Destructive rm command on an absolute path outside the temp directories ($_arg)"
+                    ;;
             esac
         done
     done < <(grep -oE '(^|[^[:alnum:]_.-])rm[[:space:]]+[^;&|`]*' <<<"$RMCMD" || true)
+fi
+
+# rm_rel_awk: rule 3 above. Reads RMCMD and prints one line per relative
+# rm target and directory it may run in: "R <resolved path> <target>", or
+# "U <target>" when the directory is unknown. The directory starts at
+# RM_CWD and follows each cd or pushd; after `&&` the new directory
+# replaces the old one, after any other separator both count, since the
+# cd may have failed or run in a pipeline. A ( ... ) group keeps its
+# directories to itself. rm counts as the command word, also behind a
+# wrapper, find -exec, xargs or the opening quote of an `sh -c` or eval
+# string, also spelled \rm, so `git rm`, `docker rm` and `npm rm` are not
+# read.
+rm_rel_awk() {
+    cat <<'AWK'
+    function norm(p,    n, a, k, m, o, out) {
+        n = split(p, a, "/"); m = 0
+        for (k = 1; k <= n; k++) {
+            if (a[k] == "" || a[k] == ".") continue
+            if (a[k] == "..") { if (m > 0) m--; continue }
+            o[++m] = a[k]
+        }
+        out = ""
+        for (k = 1; k <= m; k++) out = out "/" o[k]
+        return out == "" ? "/" : out
+    }
+    function uq(w) { gsub(/["']/, "", w); return w }
+    function base(w,    n, p) { n = split(w, p, "/"); return n ? p[n] : "" }
+    # A leading $NAME or ${NAME} of t replaced by val.
+    function lead(t, name, val,    l, c) {
+        if (val == "") return t
+        l = length(name)
+        c = substr(t, l + 2, 1)
+        if (substr(t, 1, l + 1) == "$" name && (c == "/" || c == "")) return val substr(t, l + 2)
+        c = substr(t, l + 4, 1)
+        if (substr(t, 1, l + 3) == "${" name "}" && (c == "/" || c == "")) return val substr(t, l + 4)
+        return t
+    }
+    # The directory after `cd t` from d; "?" when it cannot be followed.
+    function cdto(d, t) {
+        if (t == "" || t == "~") return home == "" ? "?" : home
+        if (substr(t, 1, 2) == "~/" && home != "") t = home substr(t, 2)
+        t = lead(t, "HOME", home); t = lead(t, "TMPDIR", tmp)
+        t = lead(t, "CLAUDE_PROJECT_DIR", root); t = lead(t, "PWD", d == "?" ? "" : d)
+        if (t == "-" || t ~ /[]$`*?[{}~]/ || index(t, "\\")) return "?"
+        if (substr(t, 1, 1) == "/") return norm(t)
+        return d == "?" ? "?" : norm(d "/" t)
+    }
+    function setdirs(str) { nd = split(str, D, SUBSEP) }
+    function dirs(   k, str) { str = D[1]; for (k = 2; k <= nd; k++) str = str SUBSEP D[k]; return str }
+    function adddir(d,    k) { for (k = 1; k <= nd; k++) if (D[k] == d) return; D[++nd] = d }
+    BEGIN {
+        cwd = ENVIRON["RM_CWD"]; home = ENVIRON["RM_HOME"]; root = ENVIRON["RM_ROOT"]; tmp = ENVIRON["RM_TMP"]
+        sub(/\/+$/, "", home); sub(/\/+$/, "", tmp)
+        WRAP = "^(sudo|doas|env|command|exec|nohup|nice|time|timeout|builtin|xargs|then|do|else|elif|if|while|until|!)$"
+    }
+    { s = s (NR > 1 ? "\n" : "") $0 }
+    END {
+        # One segment per line, its first character the separator before
+        # it: \001 for &&, \003 and \004 for ( and ), \002 for the rest.
+        gsub(/\n/, "\n\002", s); gsub(/&&/, "\n\001", s); gsub(/\|\||[;&|`]/, "\n\002", s)
+        gsub(/\(/, "\n\003", s); gsub(/\)/, "\n\004", s)
+        nd = 1; D[1] = (cwd == "" ? "?" : norm(cwd)); depth = 0; newd = ""
+        ns = split(s, seg, "\n")
+        for (x = 1; x <= ns; x++) {
+            g = seg[x]; mark = substr(g, 1, 1)
+            if (mark == "\001" || mark == "\002" || mark == "\003" || mark == "\004") g = substr(g, 2)
+            else mark = "\002"
+            # The cd before this segment: certain after &&, else possible.
+            if (newd != "") {
+                if (mark == "\001") setdirs(newd)
+                else { nn = split(newd, N, SUBSEP); for (k = 1; k <= nn; k++) adddir(N[k]) }
+                newd = ""
+            }
+            if (mark == "\003") stack[++depth] = dirs()
+            if (mark == "\004" && depth > 0) setdirs(stack[depth--])
+            if (nd > 16) { nd = 1; D[1] = "?" }
+            nw = split(g, w, /[ \t]+/)
+            i = 1
+            while (i <= nw) {
+                # The command word, without a backslash (\rm): past
+                # wrappers, their options, numbers and durations (nice 5,
+                # timeout 9s), assignments and the value of `sudo -u
+                # <name>`.
+                c = ""
+                for (; i <= nw; i++) {
+                    t = uq(w[i]); gsub(/\\/, "", t)
+                    if (t == "" || t == "{" || t == "{}" || t ~ WRAP || t ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || t ~ /^[0-9.]+[smhd]?$/) continue
+                    if (t ~ /^-/) { if (t ~ /^-[ugCh]$/) i++; continue }
+                    c = base(t); break
+                }
+                if (c == "") break
+                i++
+                if (c == "cd" || c == "pushd") {
+                    t = ""
+                    for (; i <= nw; i++) {
+                        r = w[i]; t = uq(r)
+                        if (t == "" || t ~ /^-[LPe@]+$/ || t == "--") { t = ""; continue }
+                        # A quote the word split left open: a name with a space.
+                        q = r
+                        if (gsub(/"/, "", q) % 2 || gsub(/'/, "", q) % 2) t = "-"
+                        break
+                    }
+                    newd = ""
+                    for (k = 1; k <= nd; k++) newd = newd (k > 1 ? SUBSEP : "") cdto(D[k], t)
+                    break
+                }
+                if (c == "popd") { nd = 1; D[1] = "?"; break }
+                if (c == "rm") {
+                    dd = 0
+                    for (; i <= nw; i++) {
+                        t = uq(w[i])
+                        if (t ~ /[<>]/) { if (t ~ /^[0-9&]*[<>][<>|]*$/) i++; continue }
+                        if (!dd && t == "--") { dd = 1; continue }
+                        if (t == "" || (!dd && t ~ /^-/) || t ~ /^[\/~$]/) continue
+                        for (k = 1; k <= nd; k++) {
+                            if (D[k] == "?") printf "U\t%s\n", t
+                            else printf "R\t%s\t%s\n", norm(D[k] "/" t), t
+                        }
+                    }
+                    break
+                }
+                # Another command: one it runs may follow (find -exec rm,
+                # sh -c 'rm ...', eval "cd ...").
+                for (; i <= nw; i++) {
+                    t = uq(w[i])
+                    if (t ~ /^(-c|eval|-exec|-execdir|-ok|-okdir)$/) { i++; break }
+                }
+            }
+        }
+    }
+AWK
+}
+# rm_inside <path>: 0 when the resolved <path> lies in the project (the
+# root itself included, as `rm -rf .` there is a relative delete), in the
+# repository the session's cwd is in (a worktree outside the project
+# root), or under a temp root.
+_rm_wt=""
+_rm_wt_done=0
+rm_inside() {
+    local p="$1" r
+    case "$p" in
+        /tmp/?* | /private/tmp/?* | /var/folders/?* | /private/var/folders/?*) return 0 ;;
+    esac
+    r="${TMPDIR:-}"
+    r="${r%/}"
+    [[ -n "$r" && "$r" == /?* && "$p" == "$r"/?* ]] && return 0
+    if [[ "$_rm_wt_done" -eq 0 ]]; then
+        _rm_wt_done=1
+        _rm_wt="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" || _rm_wt=""
+    fi
+    for r in "$LROOT" "$LREAL" "$_rm_wt"; do
+        r="${r%/}"
+        [[ -n "$r" ]] || continue
+        [[ "$p" == "$r" || "$p" == "$r"/* ]] && return 0
+    done
+    return 1
+}
+RM_UNKNOWN=""
+if [[ -z "$BLOCKED" ]] && grep -qE '(^|[^[:alnum:]_.-])rm[[:space:]]' <<<"$RMCMD"; then
+    # From the cwd's real path when it resolves: rm_inside knows the
+    # project root by both spellings (/tmp and /private/tmp).
+    _rm_cwd="$(cd "$CWD" 2>/dev/null && pwd -P)" || _rm_cwd="$CWD"
+    _rm_hit=""
+    while IFS=$'\t' read -r _k _p _a; do
+        case "$_k" in
+            U) [[ -n "$RM_UNKNOWN" ]] || RM_UNKNOWN="$_p" ;;
+            R)
+                if [[ -z "$_rm_hit" ]] && ! rm_inside "$_p"; then
+                    _rm_hit="$_a (resolves to $_p)"
+                fi
+                ;;
+        esac
+    # $TMPDIR in a cd is temp by its name, as in rule 2: unset here, it
+    # resolves to a stand-in under /tmp.
+    done < <(RM_CWD="$_rm_cwd" RM_HOME="${HOME:-}" RM_ROOT="$LROOT" RM_TMP="${TMPDIR:-/tmp/TMPDIR}" \
+        awk "$(rm_rel_awk)" <<<"$RMCMD")
+    if [[ -n "$_rm_hit" ]]; then
+        BLOCKED="Destructive rm command on a path outside the project and the temp directories: $_rm_hit"
+    fi
 fi
 
 # Force push. The refusal names what to do instead (#313).
@@ -363,7 +658,21 @@ push the rewritten history to a new branch, or let the forge rebase the merge re
 A human can run the force push outside the agent. With git.allow_force_with_lease_on_branches,
 git push --force-with-lease <remote> <branch> to a branch other than main, master and the
 remote's default branch is allowed."
-if grep -qE 'git\s+push\s+(.*\s)?(-f|--force)(\s|$)' <<<"$COMMAND"; then
+# FCMD: the command with the value of each `git push` -o / --push-option
+# and each literal commit message or gh text blanked: a merge request
+# description or a commit message that says "git push --force" forces
+# nothing. Only where the tokenizer follows the quoting and the command
+# starts no shell; otherwise FCMD is the command as written, and the text
+# match below still refuses (`bash -c "git commit -m 'git push --force'"`
+# is not inert text).
+FCMD="$COMMAND"
+if [[ "$COMMAND" == *push* ]]; then
+    FCMD="$(printf '%s\n' "$COMMAND" | awk -v mode=f "$INERT_AWK")"
+fi
+# The option ends at a space, the end of the line, or the end of a shell
+# string or command (`bash -c "git push --force"`, `(git push -f)`).
+# shellcheck disable=SC2016  # the backtick is literal
+if grep -qE 'git\s+push\s+(.*\s)?(-f|--force)([[:space:]"'"'"'`);&|]|$)' <<<"$FCMD"; then
     BLOCKED="git push --force$FORCE_ALT"
 fi
 
@@ -374,10 +683,14 @@ fi
 if grep -qE 'git\s+clean\s+-[a-zA-Z]*f' <<<"$COMMAND"; then
     BLOCKED="git clean -f"
 fi
-if grep -qE 'git\s+checkout\s+\.$' <<<"$COMMAND"; then
+# The `.` as the last word of the command, of a shell string or of a
+# command in one (`sh -c "git checkout ."`).
+# shellcheck disable=SC2016  # the backtick is literal
+DOT_END='\.[[:space:]]*(["'"'"'`);&|]|$)'
+if grep -qE 'git\s+checkout\s+'"$DOT_END" <<<"$COMMAND"; then
     BLOCKED="git checkout . (discards all changes)"
 fi
-if grep -qE 'git\s+restore\s+\.$' <<<"$COMMAND"; then
+if grep -qE 'git\s+restore\s+'"$DOT_END" <<<"$COMMAND"; then
     BLOCKED="git restore . (discards all changes)"
 fi
 
@@ -416,13 +729,9 @@ fi
 # is stronger than a question (#130). defer_ask keeps the first reason.
 ASK=""
 defer_ask() { [[ -n "$ASK" ]] || ASK="$1"; }
-
-if [[ -z "$DEGRADED" ]]; then
-    CWD="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)"
-else
-    CWD="$(raw_field cwd || true)"
+if [[ -n "$RM_UNKNOWN" ]]; then
+    defer_ask "this rm names the relative path $RM_UNKNOWN after a cd this check cannot follow, so it cannot tell whether the path is outside the project and the temp directories; confirm it"
 fi
-[[ -n "$CWD" ]] || CWD="$LROOT"
 
 # Bulk staging (#71): with policy git.block_bulk_staging on, refuse a
 # `git add` that stages everything or a whole directory, so an untracked
@@ -443,8 +752,10 @@ bulk_staging_on() {
 
 # git_scan: read every simple command of $COMMAND that runs git -- behind
 # environment assignments, env, command, sudo, exec, nohup, time or nice,
-# and after git's global options (-C, -c, --no-pager, ...) -- and print one
-# finding per line:
+# as the first word of a shell string (`bash -c "git ..."`, `eval 'git
+# ...'`; a later command of the string is a segment of its own), quoted
+# ("git" push), and after git's global options (-C, -c, --no-pager, ...) --
+# and print one finding per line:
 #   BULK <cmd>   `git add`/`git stage` staging in bulk: -A, --all, `.`, a
 #                directory (quoted or not), "$PWD", a glob or a pathspec
 #                with magic (`:/`, `:(top)`), which git expands itself
@@ -466,8 +777,13 @@ bulk_staging_on() {
 #                `checkout -f` without a pathspec, `switch -f` or
 #                `--discard-changes`, `stash clear`
 #   FORCE <what> a force push (#194): -f, --force, --force-with-lease,
-#                --mirror or a `+ref` refspec
+#                --mirror or a `+ref` refspec; read from FCMD, so not from
+#                the value of -o / --push-option
 #   PUSHDEL <what>  a remote branch deletion: `:ref`, -d, --delete
+#   PUSHQ <option>  a long option of `git push` that is ambiguous or unknown
+# A long option of `git push` counts as the option git takes it for: git
+# accepts a unique prefix (--mir is --mirror, --rep is --repo and takes
+# the next word, --del is --delete).
 # Arguments come from xargs (`xargs git add < list`) are unknown (BULKQ).
 # A `cd <dir>` segment moves the directory later relative paths resolve
 # against; a `cd` this cannot resolve makes them unknown too.
@@ -523,6 +839,28 @@ after_eq() {
     AE="${1#*=}"
     return 0
 }
+# push_long <name>: set PL to the long option of `git push` that <name>
+# (without its dashes and value) is or uniquely abbreviates, as git's
+# option parser resolves it, each also in its --no- form; "?" when it is
+# ambiguous or unknown.
+PUSH_LONG="verbose quiet repo all branches mirror delete tags dry-run porcelain force force-with-lease force-if-includes recurse-submodules thin receive-pack exec set-upstream progress prune verify follow-tags signed atomic push-option ipv4 ipv6"
+push_long() {
+    local nm="$1" c cand hit="" k=0
+    for c in $PUSH_LONG; do
+        for cand in "$c" "no-$c"; do
+            if [[ "$cand" == "$nm" ]]; then
+                PL="$cand"
+                return 0
+            fi
+            if [[ -n "$nm" && "$cand" == "$nm"* ]]; then
+                hit="$cand"
+                k=$((k + 1))
+            fi
+        done
+    done
+    if [[ "$k" -eq 1 ]]; then PL="$hit"; else PL="?"; fi
+    return 0
+}
 git_scan() {
     local seg t a v base cdir sub n i dashdash xa whole staged wtree force seqoff k dq sq
     local lease lease_all pskip
@@ -561,6 +899,8 @@ git_scan() {
             if [[ ! "$t" =~ $asg ]]; then
                 case "$t" in
                     sudo | env | command | exec | nohup | time | nice | export) ;;
+                    # A shell and its options up to the string it runs.
+                    sh | bash | zsh | dash | ksh | eval | */sh | */bash | */zsh | */dash | */ksh) ;;
                     xargs)
                         # xargs runs the command with arguments read
                         # elsewhere: skip its options up to the command.
@@ -576,7 +916,9 @@ git_scan() {
             i=$((i + 1))
         done
         [[ "$i" -lt "$n" ]] || continue
-        t="${w[i]}"
+        # Without its quotes: "git", and the opening quote of a shell string.
+        unquote "${w[i]}"
+        t="$UQ"
         [[ "$t" == git || "$t" == */git ]] || continue
         if grep -qiF 'core.hookspath' <<<"$seg"; then
             printf 'HOOKS %s\n' "core.hooksPath"
@@ -694,16 +1036,43 @@ git_scan() {
                             # git.allow_force_with_lease_on_branches, decided
                             # from the LEASE line below. --force-if-includes
                             # forces nothing on its own.
-                            --force-with-lease) lease=1; continue ;;
-                            --force-if-includes) continue ;;
-                            --force* | --mirror) printf 'FORCE git push %s\n' "$t" ;;
-                            --delete) printf 'PUSHDEL git push %s\n' "$t" ;;
-                            --all | --branches | --tags) lease_all="$t" ;;
-                            --push-option | --repo | --receive-pack | --exec) pskip=1 ;;
-                            --*) ;;
-                            -*f*) printf 'FORCE git push %s\n' "$t" ;;
-                            -*d*) printf 'PUSHDEL git push %s\n' "$t" ;;
-                            -o) pskip=1 ;;
+                            # A long option by the name git resolves
+                            # it to; with a value attached (--x=v) it
+                            # takes no further word.
+                            --?*)
+                                head_before "${t:2}" '[=]'
+                                push_long "$HB"
+                                case "$PL" in
+                                    force-with-lease)
+                                        if [[ "${t:2}" == "$HB" ]]; then
+                                            lease=1
+                                        else
+                                            printf 'FORCE git push %s\n' "$t"
+                                        fi
+                                        ;;
+                                    force | mirror) printf 'FORCE git push %s\n' "$t" ;;
+                                    delete) printf 'PUSHDEL git push %s\n' "$t" ;;
+                                    all | branches | tags) lease_all="--$PL" ;;
+                                    push-option | repo | receive-pack | exec | recurse-submodules)
+                                        if [[ "${t:2}" == "$HB" ]]; then pskip=1; fi
+                                        ;;
+                                    no-verify) printf 'HOOKS %s\n' "$t" ;;
+                                    '?') printf 'PUSHQ %s\n' "$t" ;;
+                                esac
+                                continue
+                                ;;
+                            -?*)
+                                # The flags of a cluster end at its -o,
+                                # whose value follows or is attached
+                                # (-omerge_request.description=fix).
+                                head_before "${t:1}" '[o]'
+                                if [[ "$HB" == *f* ]]; then
+                                    printf 'FORCE git push %s\n' "$t"
+                                elif [[ "$HB" == *d* ]]; then
+                                    printf 'PUSHDEL git push %s\n' "$t"
+                                fi
+                                if [[ "${t:1}" == "${HB}o" ]]; then pskip=1; fi
+                                ;;
                         esac
                     fi
                     # `+ref` forces that ref; `:ref` deletes it.
@@ -873,7 +1242,7 @@ git_scan() {
                 printf 'LEASE %s\t%s\n' "$base" "${pos[*]:-}"
             fi
         fi
-    done < <(printf '%s\n' "$COMMAND" | awk '
+    done < <(printf '%s\n' "$FCMD" | awk '
         # A `...` substitution is an argument this cannot resolve: it
         # stands in as $SUBST, and its own text is scanned as a command.
         { s = $0; inner = ""
@@ -972,6 +1341,10 @@ fi
 PUSHDEL="$(awk '/^PUSHDEL / { sub(/^PUSHDEL /, ""); print; exit }' <<<"$GIT_SCAN")"
 if [[ -n "$PUSHDEL" ]]; then
     defer_ask "$PUSHDEL deletes a remote branch; confirm it"
+fi
+PUSHQ="$(awk '/^PUSHQ / { sub(/^PUSHQ /, ""); print; exit }' <<<"$GIT_SCAN")"
+if [[ -n "$PUSHQ" ]]; then
+    defer_ask "git push $PUSHQ is an ambiguous or unknown option, so this check cannot tell whether the push forces or deletes a ref; spell the option out"
 fi
 if [[ -z "$BLOCKED" ]] && grep -q '^BULK' <<<"$GIT_SCAN"; then
     rc=0
@@ -1132,9 +1505,8 @@ MUTATE_INTERP="$VERB_START"'(python[0-9.]*|perl|ruby|node|deno|bun)[[:space:]]+(
 # file it searches (#205).
 MUTATE_TOOL="$VERB_START"'sort[[:space:]]+([^;&|]*[[:space:]])?(-[a-zA-Z]*o|--output)|'"$VERB_START"'rg[[:space:]]+([^;&|]*[[:space:]])?--pre([=[:space:]]|$)'
 # The command with path spellings normalized, lowercased. The project root
-# is stripped as given and as its real path (/tmp vs /private/tmp, a
+# is stripped as given and as its real path (LREAL: /tmp vs /private/tmp, a
 # symlinked checkout; #165).
-LREAL="$(cd "$LROOT" 2>/dev/null && pwd -P)" || LREAL=""
 # shellcheck disable=SC2016  # $PWD is literal command text here
 normalize() { printf '%s\n' "$1" | awk -v root="$LROOT" -v rroot="${LREAL:-$LROOT}" '
     function strip(s, p,    i, out) {
@@ -1585,6 +1957,18 @@ done
 READ_TREE="$VERB_START"'((e|f)?grep[[:space:]]+([^;&|]*[[:space:]])?(-[a-z]*r[a-z]*|--recursive|--dereference-recursive|--directories(=|[[:space:]]+)recurse|-d[[:space:]]*recurse)|rg|ag|ack|tar|zip|7z|cpio|pax|scp|xargs)([[:space:]]|$)'
 READS_TREE=0
 grep -qE "$READ_TREE" <<<"$BCMD" && READS_TREE=1
+# KCMD: the command without the key path an ssh, scp, sftp or curl command
+# only authenticates with (#342): `ssh -i <key> host`, `-o
+# IdentityFile=<key>`, `curl --cert <c> --key <k>`. Every other word is
+# still checked, so `ssh -i k.pem host cat k.pem`, `scp -i k.pem k.pem
+# host:` and `curl -d @k.pem` ask. Only for a command the tokenizer follows
+# exactly and that starts no shell, with the program as the command word
+# (not behind sudo, env or a variable); anything else keeps every word.
+# Without lib/secrets.sh the command asks whatever it names.
+KCMD="$COMMAND"
+case "$COMMAND" in
+    *ssh* | *scp* | *sftp* | *curl*) KCMD="$(printf '%s\n' "$COMMAND" | awk -v mode=k "$INERT_AWK")" ;;
+esac
 if [[ "$SECRETS_LIB" == ok ]]; then
     SECRET_FILE=""
     shopt -s nocasematch
@@ -1603,7 +1987,7 @@ if [[ "$SECRETS_LIB" == ok ]]; then
             SECRET_FILE="$_t"
             break
         fi
-    done < <(printf '%s\n' "$COMMAND" | tr '<>|;&()=,' '         ' | awk '
+    done < <(printf '%s\n' "$KCMD" | tr '<>|;&()=,' '         ' | awk '
         { for (i = 1; i <= NF; i++) { t = $i; gsub(/["'"'"'`]/, "", t); if (t != "" && !seen[t]++) print t } }')
     shopt -u nocasematch
     if [[ -n "$SECRET_FILE" ]]; then
@@ -1634,7 +2018,13 @@ if compgen -G "$LROOT/.specify/gates/hooks.local.d/validate-bash/*.sh" >/dev/nul
     fi
     # shellcheck source=/dev/null disable=SC1090
     source "$LLIB"
-    if ! GATES_LOCAL_STDIN="$INPUT" gates_run_local "$LROOT" validate-bash; then
+    LOCAL_RC=0
+    GATES_LOCAL_STDIN="$INPUT" gates_run_local "$LROOT" validate-bash || LOCAL_RC=$?
+    if [[ "$LOCAL_RC" -eq 2 ]]; then
+        # No rule refused, but one gave no result in time: a question,
+        # not a refusal (the time says nothing on a loaded machine).
+        ask "$GATES_LOCAL_MSG${ASK:+; also: $ASK}"
+    elif [[ "$LOCAL_RC" -ne 0 ]]; then
         echo "BLOCKED: $GATES_LOCAL_MSG" >&2
         echo "Command: $COMMAND" >&2
         exit 2

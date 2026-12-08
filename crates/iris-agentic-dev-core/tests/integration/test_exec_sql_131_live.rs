@@ -149,3 +149,33 @@ fn docker_dml_error_sets_sqlcode() {
     let out = output(&v);
     assert!(out.contains("code=-30"), "{v}");
 }
+
+// ── #210: an unrecognised statement with a multi-byte character at byte 50 ───
+
+/// The warning for a statement the translator does not know quotes the first 50 characters of
+/// the SQL. It used a byte slice, which panicked when byte 50 fell inside a character: '名' is
+/// bytes 49..52 here. The translation runs before the path is chosen, so both paths reached it.
+const MULTIBYTE_AT_50: &str =
+    "DECLARE C CURSOR FOR SELECT TABLE_NAME AS \"名前名前\" FROM INFORMATION_SCHEMA.TABLES";
+
+#[test]
+#[ignore = "live iris-dev-iris"]
+fn http_unrecognised_statement_with_multibyte_at_byte_50_answers() {
+    assert!(!MULTIBYTE_AT_50.is_char_boundary(50));
+    let v = http_exec(&format!("&sql({MULTIBYTE_AT_50})\nWrite \"done\",!"));
+    assert_eq!(v["success"], true, "{v}");
+    assert_eq!(output(&v), "done", "{v}");
+}
+
+#[test]
+#[ignore = "live iris-dev-iris"]
+fn docker_unrecognised_statement_with_multibyte_at_byte_50_warns() {
+    let v = docker_exec(&format!("&sql({MULTIBYTE_AT_50})\nWrite \"done\",!"))
+        .expect("the server must answer the call");
+    let quoted: String = MULTIBYTE_AT_50.chars().take(50).collect();
+    let warning = v["translation_warning"][0].as_str().unwrap_or_default();
+    assert!(
+        warning.contains(&format!("&sql({quoted})")),
+        "the warning quotes the first 50 characters: {v}"
+    );
+}

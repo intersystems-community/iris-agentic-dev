@@ -8,6 +8,10 @@ set -uo pipefail
 # there (#173).
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_COMMON_DIR \
     GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_QUARANTINE_PATH
+# A timeline or progress file set for the whole CI job belongs to the gate
+# step. Every verify.sh run below judges a planted violation in a sandbox:
+# its lines there would read as failed gates of the project.
+unset GATES_TIMELINE GATES_PROGRESS
 
 # spec-gates canary suite: prove the enforcement layer still blocks.
 #
@@ -62,6 +66,10 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_COMMON_DIR \
 #                                     -> verify.sh gate environment
 #                                        (main repo not bare, worktree
 #                                        index unchanged)
+#   staged  -- a file staged in one state and changed in the working tree
+#              afterwards, committed without the later change
+#                                     -> pre-commit, before the quality
+#                                        gate judges the tree copy (blocked)
 #
 # Usage:
 #   canary.sh [--json] [--only <id>[,<id>...]]
@@ -90,7 +98,7 @@ done
 CANARY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 
-CANARY_SET="format markdown shell bash protect prhook bulk local secret credential protected branding pr spec errexit contract project covered worktree"
+CANARY_SET="format markdown shell bash protect prhook bulk local secret credential protected branding pr spec errexit contract project covered worktree staged"
 
 if [[ -n "$ONLY" ]]; then
     IFS=',' read -r -a _only_ids <<<"$ONLY"
@@ -170,6 +178,27 @@ host_tool_bin() { # <binname>
     fi
 }
 
+# What installs a missing linter here, as a clause for the outcome: the
+# package manager's locked install when package.json lists the tool (a
+# new clone or linked worktree has no node_modules), the projected
+# installer for shellcheck. Empty when the project's files name no step.
+host_install_step() { # <binname>
+    local step=""
+    if [[ -f "$PROJECT_ROOT/package.json" ]] && grep -q "\"$1\"" "$PROJECT_ROOT/package.json" 2>/dev/null; then
+        if [[ -f "$PROJECT_ROOT/pnpm-lock.yaml" ]]; then
+            step="pnpm install --frozen-lockfile"
+        elif [[ -f "$PROJECT_ROOT/yarn.lock" ]]; then
+            step="yarn install --frozen-lockfile"
+        else
+            step="npm ci"
+        fi
+    elif [[ "$1" == shellcheck && -f "$CANARY_DIR/install-shellcheck.sh" ]]; then
+        step="bash .specify/gates/install-shellcheck.sh"
+    fi
+    [[ -n "$step" ]] && printf '; install it in this checkout: %s' "$step"
+    return 0
+}
+
 host_policy_enables() { # <hook>
     local file="$PROJECT_ROOT/.specify/gates/policy.json"
     [[ -f "$file" ]] || return 1
@@ -236,7 +265,7 @@ sandbox_verify() { # <dir>: run the sandboxed gate, echo its exit code
 run_format_canary() {
     if [[ -z "$(host_tool_bin prettier)" ]]; then
         if host_policy_enables prettier; then
-            record format skipped "prettier is policy-enabled but not installed — enforcement gap (format gate)" 1
+            record format skipped "prettier is policy-enabled but not installed — enforcement gap (format gate)$(host_install_step prettier)" 1
         else
             record format skipped "prettier not installed and not policy-enabled" 0
         fi
@@ -257,7 +286,7 @@ run_format_canary() {
 run_markdown_canary() {
     if [[ -z "$(host_tool_bin markdownlint-cli2)" ]]; then
         if host_policy_enables markdownlint; then
-            record markdown skipped "markdownlint-cli2 is policy-enabled but not installed — enforcement gap (markdownlint gate)" 1
+            record markdown skipped "markdownlint-cli2 is policy-enabled but not installed — enforcement gap (markdownlint gate)$(host_install_step markdownlint-cli2)" 1
         else
             record markdown skipped "markdownlint-cli2 not installed and not policy-enabled" 0
         fi
@@ -279,7 +308,7 @@ run_markdown_canary() {
 run_shell_canary() {
     if [[ -z "$(host_tool_bin shellcheck)" ]]; then
         if host_policy_enables shellcheck; then
-            record shell skipped "shellcheck is policy-enabled but not installed — enforcement gap (shell gate)" 1
+            record shell skipped "shellcheck is policy-enabled but not installed — enforcement gap (shell gate)$(host_install_step shellcheck)" 1
         else
             record shell skipped "shellcheck not installed and not policy-enabled" 0
         fi
@@ -860,6 +889,47 @@ SH
 }
 
 # ---------------------------------------------------------------------------
+# Staged canary: the quality gate judges the working tree, the commit takes
+# the index. A file staged in one state and changed in the tree afterwards
+# (staged unformatted, then formatted) would pass the gate on its tree copy
+# and fail the same check in CI. A real commit of such a file in a sandbox
+# must be refused by the pre-commit hook, and for that reason.
+# ---------------------------------------------------------------------------
+run_staged_canary() {
+    local pre
+    if ! pre="$(pre_commit_hook)"; then
+        record staged skipped "pre-commit hook not found — git boundary not projected (staged copy differs from the tree)" 1
+        return 0
+    fi
+    local d="$WORKDIR/staged" hooks out rc=0
+    project_sandbox "$d" '{ "hooks": { "verify-quality": { "orchestrator": "none", "severity": "error" } } }'
+    # Nothing here needs the linters, and the link must not be committed.
+    rm -f "$d/node_modules"
+    git init -q "$d" >/dev/null 2>&1 || setup_fail "staged git init"
+    git -C "$d" checkout -q -b canary-probe 2>/dev/null || setup_fail "staged branch"
+    git -C "$d" config user.email canary@example.invalid
+    git -C "$d" config user.name "gates-canary"
+    printf 'seed\n' >"$d/probe.txt" || setup_fail "staged probe"
+    (cd "$d" && git add -A && git commit -q -m 'chore: canary staged seed') >/dev/null 2>&1 \
+        || setup_fail "staged seed commit"
+    hooks="$(git -C "$d" rev-parse --git-path hooks)" || setup_fail "staged hooks path"
+    [[ "$hooks" == /* ]] || hooks="$d/$hooks"
+    { mkdir -p "$hooks" && cp "$pre" "$hooks/pre-commit" && chmod +x "$hooks/pre-commit"; } \
+        || setup_fail "staged install hook"
+    printf 'staged\n' >"$d/probe.txt"
+    git -C "$d" add probe.txt || setup_fail "staged stage"
+    printf 'changed after staging\n' >"$d/probe.txt"
+    out="$(cd "$d" && CLAUDE_PROJECT_DIR="$d" git commit -q -m 'chore: canary staged probe' 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 ]] && grep -q 'also have unstaged changes' <<<"$out"; then
+        record staged blocked "pre-commit refused a commit of a file whose staged copy differs from the working tree" 0
+    elif [[ "$rc" -ne 0 ]]; then
+        record staged accepted "the commit was refused, but not because the staged copy differs from the working tree (exit $rc)" 1
+    else
+        record staged accepted "a file staged in one state and changed in the tree afterwards was committed — the gate judged the tree copy, not what the commit holds" 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # Run + report
 # ---------------------------------------------------------------------------
 for id in $CANARY_SET; do
@@ -884,6 +954,7 @@ for id in $CANARY_SET; do
         project) run_project_canary ;;
         covered) run_covered_canary ;;
         worktree) run_worktree_canary ;;
+        staged) run_staged_canary ;;
     esac
 done
 

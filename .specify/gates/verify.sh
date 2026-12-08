@@ -11,7 +11,9 @@ set -euo pipefail
 #
 # The parity property — "if the agent boundary passed, git passes; if git
 # passed, CI passes" — holds because every boundary runs THIS script with
-# THIS policy. tests/test-parity.sh asserts it.
+# THIS policy. tests/test-parity.sh asserts it. A linter the policy enables
+# but that is not installed is the one difference by design: the agent
+# boundary reports it skipped, git and ci fail (MISSING_TOOL_FAILS below).
 #
 # Usage:
 #   verify.sh --boundary agent|git|ci [--json] [--dry-run] [--accept <feature|all>]
@@ -29,7 +31,10 @@ set -euo pipefail
 # internal. Called from inside a gate run it joins the holder's lock.
 #
 # Exit codes: 0 = all gates green, 1 = internal error (bad arguments, no jq,
-# no or invalid policy; no gate ran), 2 = gate failure.
+# no or invalid policy; no gate ran), 2 = gate failure, 3 = no gate failed
+# but one is inconclusive (a project gate at its time limit, an accept
+# block at its hang guard; lib/watch.sh): not green. The Stop hook lets the agent stop on 3 with a warning; the
+# pre-commit hook and CI refuse it like any non-zero exit.
 #
 # With --json, an exit-1 refusal still prints exactly one object on stdout,
 # {"result":"refused","boundary":...,"reason":...}, next to the stderr
@@ -117,6 +122,7 @@ fi
 # Every gate command (project gates, the task and custom steps, the walk)
 # can read the boundary it runs at (feature 006, FR-010); "none" is a run
 # without --boundary, at which no skip declaration applies.
+OUTER_BOUNDARY="${GATES_BOUNDARY:-}"
 GATES_BOUNDARY="$BOUNDARY"
 [[ "$BOUNDARY" == "unspecified" ]] && GATES_BOUNDARY="none"
 export GATES_BOUNDARY
@@ -183,6 +189,26 @@ if [[ "$WALK" != "1" && -n "${GATES_GATE_ROOT:-}" ]] \
     refuse "verify.sh called from inside a gate of the same project; a gate command must not run the full gate suite (use verify.sh --walk for the built-in walk)"
 fi
 
+# A walk tool the policy enables but that is not installed fails the gate
+# at git and ci, whatever its severity: a check the policy requires did
+# not run. At the agent boundary it stays a skip, since a missing tool
+# must never lock the agent in a session, and so does a run without
+# --boundary, which runs as 0.3.6 did (#216). A walk without --boundary
+# that a gate command of this project started (a custom command calling
+# verify.sh --walk) takes the boundary of the run it is part of; a walk on
+# another root (a fixture in an accept block) does not.
+MISSING_TOOL_FAILS=0
+case "$BOUNDARY" in
+    git | ci) MISSING_TOOL_FAILS=1 ;;
+    unspecified)
+        if [[ "$WALK" == "1" && -n "${GATES_GATE_ROOT:-}" ]] \
+            && [[ "$OUTER_BOUNDARY" == "git" || "$OUTER_BOUNDARY" == "ci" ]] \
+            && [[ "$(cd "$PROJECT_ROOT" 2>/dev/null && pwd -P)" == "$(cd "$GATES_GATE_ROOT" 2>/dev/null && pwd -P)" ]]; then
+            MISSING_TOOL_FAILS=1
+        fi
+        ;;
+esac
+
 if ! command -v jq >/dev/null 2>&1; then
     refuse "jq not found — cannot evaluate policy (run /speckit.gates.doctor)"
 fi
@@ -214,6 +240,8 @@ source "$GATES_DIR/lib/contract.sh"
 # GATES_TIMELINE and GATES_PROGRESS (feature 007) belong to this run: read
 # once here and unset, so no command it starts (gate commands, accept
 # blocks, the covering script, a nested verify.sh) writes to them (R15).
+# --dry-run runs no gate and writes no line, so it creates no file either.
+[[ "$DRY_RUN" == "1" ]] && unset GATES_TIMELINE GATES_PROGRESS
 gates_timeline_init "$BOUNDARY"
 
 # The loader reads the policy fail-open (a missing or unreadable field is a
@@ -535,6 +563,10 @@ gates_output_log() { # <gate-name> <file>
 
 FAILED=0
 WARNINGS=0
+# Gates with no result: a project gate stopped at its time limit, or an
+# accept block stopped by its hang guard (lib/watch.sh). Not failed and
+# never passed: the run exits 3.
+INCONCLUSIVE=0
 declare -a RESULTS=()
 declare -a SUMMARIES=()
 # The kept output file of each RESULTS entry, or "" (gates_output_keep).
@@ -730,17 +762,26 @@ run_gate() { # name severity cmd...
     fi
     [[ -n "$bin" && "$bin" == "$PROJECT_ROOT/"* ]] && bin="${bin#"$PROJECT_ROOT"/}"
 
-    # A missing tool is skipped with a reason, never pass (spec edge case).
+    # A missing tool is never a pass (spec edge case): it fails at git and
+    # ci and is skipped with a reason at agent (MISSING_TOOL_FAILS above).
     # The attestation reason carries no tool output: output can quote file
     # contents, which FR-011 keeps out of records.
-    # A project gate that timed out or could not start fails whatever its
-    # severity (fail closed, research R3/R4); the reasons are fixed strings.
+    # A project gate that could not start fails whatever its severity
+    # (fail closed, research R3/R4); the reasons are fixed strings. One
+    # with no result at its time limit (wall-clock; the watchdog stopped
+    # its process group) is inconclusive whatever its severity, not failed
+    # and not passed: on a loaded machine the time says nothing about the
+    # work. GATES_WATCH_DETAIL is "timeout after <n>s[ at load <x>]".
     local result reason=""
     if [[ -n "$WATCH_S" && "$rc" -eq 124 && -n "${GATES_WATCH_DETAIL:-}" ]]; then
-        result="fail"; reason="$GATES_WATCH_DETAIL"; summary="$GATES_WATCH_DETAIL"
+        result="inconclusive"
+        reason="inconclusive: no result after ${WATCH_S}s (wall)${GATES_WATCH_DETAIL#timeout after "${WATCH_S}"s}"
+        summary="$reason"
     elif [[ -n "$WATCH_S" && ( "$rc" -eq 126 || "$rc" -eq 127 ) ]]; then
         result="fail"; reason="command not found or not executable"
         [[ -n "$summary" ]] || summary="$reason"
+    elif [[ -n "$skipped" && "$MISSING_TOOL_FAILS" == "1" ]]; then
+        result="fail"; reason="$binname not installed"
     elif [[ "$rc" -eq 0 && -n "$skipped" ]]; then
         result="skipped"; reason="$binname not installed"
     elif [[ "$rc" -eq 0 ]]; then
@@ -756,8 +797,12 @@ run_gate() { # name severity cmd...
         skipped) record "$name" "skipped" "$reason" ;;
         fail) record "$name" "fail" "$detail" "$summary"; FAILED=$((FAILED + 1)) ;;
         warn) record "$name" "warn" "$detail" "$summary"; WARNINGS=$((WARNINGS + 1)) ;;
+        inconclusive)
+            record "$name" "inconclusive" "$detail" "$summary"
+            INCONCLUSIVE=$((INCONCLUSIVE + 1))
+            ;;
     esac
-    if [[ "$result" == "fail" || "$result" == "warn" ]]; then
+    if [[ "$result" == "fail" || "$result" == "warn" || "$result" == "inconclusive" ]]; then
         OUTPUTS[${#OUTPUTS[@]} - 1]="$(gates_output_keep "$name" || true)"
     else
         gates_output_drop "$name"
@@ -776,6 +821,7 @@ gate_timeline_end() { # name start end result
     case "$4" in
         fail) reason="check failed" ;;
         warn) reason="check failed (warning)" ;;
+        inconclusive) reason="no result within the hang guard" ;; # spec gate only
     esac
     gates_timeline_line "$1" "$2" "$3" "$4" "$reason"
     gates_progress_end "$1" "$4" "$(($3 - $2))"
@@ -880,10 +926,15 @@ esac
 # Project gates (feature 006): hooks.verify-quality.gates, run after the
 # orchestrator's gates whatever it is, one at a time in key order, each as
 # `sh -c "<command>"` from the project root under its time limit (timeout_s,
-# else gate_timeout_s, else 600). Each is its own gate in the report,
+# else gate_timeout_s, else 600; wall-clock seconds). Each is its own gate
+# in the report,
 # --json and the attestation; the tool fields stay null (a command, not a
-# resolved tool). A timeout or a command that cannot start (126, 127)
-# fails; any other non-zero exit maps through the gate's severity.
+# resolved tool). A command that cannot start (126, 127)
+# fails; any other non-zero exit maps through the gate's severity. A gate
+# with no result at its time limit is stopped and inconclusive, never
+# failed. A command that itself exits 3 (a nested verify.sh with an
+# inconclusive gate, say) is an ordinary non-zero exit: any command can
+# exit 3, so the status proves nothing about why.
 # A gate whose skip_at names this boundary (agent or git; never ci) does not
 # start: it is recorded as skipped "by declaration at <boundary>", counts as
 # neither passed, failed nor warned, and its attestation entry carries
@@ -973,7 +1024,16 @@ elif [[ "$SPEC_ENABLED" != "false" ]]; then
         SPEC_ENF_EXECUTED="$(jq -r \
             '[.[] | select(.outcome | startswith("enforced")) | .blocks_executed + (.blocks_covered // 0)] | add // 0' \
             <<<"$SPEC_RESULTS_JSON")"
-        if [[ "$SPEC_RESULT" == "pass" && "$SPEC_COVERED" -gt 0 ]]; then
+        if [[ "$SPEC_RESULT" == "pass" && -n "${SPEC_WARN:-}" ]]; then
+            # Ignored files changed while blocks ran at the agent boundary:
+            # reported, not failed. Covered blocks stay named (Principle III).
+            [[ "$SPEC_COVERED" -gt 0 ]] && SPEC_WARN="$SPEC_WARN; $SPEC_DETAIL"
+            record "spec" "warn" "$SPEC_WARN"
+            WARNINGS=$((WARNINGS + 1))
+            SPEC_TL_RESULT="warn"
+            att_gate "spec" "" "" "" "$SPEC_ENF_BLOCKS" "$SPEC_ENF_EXECUTED" \
+                "warn" "$SPEC_WARN" "$((spec_end - spec_start))"
+        elif [[ "$SPEC_RESULT" == "pass" && "$SPEC_COVERED" -gt 0 ]]; then
             # The summary names every covered block (Principle III).
             record "spec" "pass" "$SPEC_DETAIL"
             att_gate "spec" "" "" "" "$SPEC_ENF_BLOCKS" "$SPEC_ENF_EXECUTED" \
@@ -982,6 +1042,15 @@ elif [[ "$SPEC_ENABLED" != "false" ]]; then
             record "spec" "pass" ""
             att_gate "spec" "" "" "" "$SPEC_ENF_BLOCKS" "$SPEC_ENF_EXECUTED" \
                 "pass" "" "$((spec_end - spec_start))"
+        elif [[ "$SPEC_RESULT" == "inconclusive" && "$SPEC_SEV" == "error" ]]; then
+            # No block failed, but the hang guard stopped one: not a pass
+            # and not a failure. At another severity it warns, as a
+            # failure would.
+            record "spec" "inconclusive" "$SPEC_DETAIL"
+            INCONCLUSIVE=$((INCONCLUSIVE + 1))
+            SPEC_TL_RESULT="inconclusive"
+            att_gate "spec" "" "" "" "$SPEC_ENF_BLOCKS" "$SPEC_ENF_EXECUTED" \
+                "inconclusive" "$SPEC_DETAIL" "$((spec_end - spec_start))"
         elif [[ "$SPEC_SEV" == "error" ]]; then
             record "spec" "fail" "$SPEC_DETAIL"
             FAILED=$((FAILED + 1))
@@ -999,9 +1068,11 @@ elif [[ "$SPEC_ENABLED" != "false" ]]; then
         SPEC_ATT_JSON="$(jq -cn --argjson features "$SPEC_FEATURES" \
             --argjson parsed "$SPEC_PARSED" --argjson executed "$SPEC_EXECUTED" \
             --argjson passed "$SPEC_PASSED" --argjson failed "$SPEC_FAILED" \
+            --argjson inconclusive "$SPEC_INCONCLUSIVE" \
             --argjson results "$SPEC_RESULTS_JSON" '
             { features: $features, parsed: $parsed, executed: $executed,
-              passed: $passed, failed: $failed, results: $results }')"
+              passed: $passed, failed: $failed, results: $results }
+            + (if $inconclusive > 0 then { inconclusive: $inconclusive } else {} end)')"
     fi
 fi
 
@@ -1083,6 +1154,9 @@ fi
 # only — evidence loss must never mask or manufacture a gate outcome.
 # ---------------------------------------------------------------------------
 EXIT_CODE=0
+# Nothing failed, but a gate has no result: 3, so no caller takes the run
+# for green and the Stop hook can tell it from a failure.
+[[ "$INCONCLUSIVE" -gt 0 ]] && EXIT_CODE=3
 [[ "$FAILED" -gt 0 ]] && EXIT_CODE=2
 
 ATTESTATION=""
@@ -1141,14 +1215,18 @@ if [[ "$JSON" == "1" ]]; then
     override_field=""
     [[ -n "$POLICY_OVERRIDE_JSON" ]] && override_field=",\"policy_override\":$POLICY_OVERRIDE_JSON"
     if [[ -n "$ATTESTATION" ]]; then
-        printf '{"boundary":"%s","failed":%d,"warnings":%d%s,"gates":[%s],"attestation":%s}\n' \
-            "$BOUNDARY" "$FAILED" "$WARNINGS" "$override_field" "$joined" "$ATTESTATION"
+        printf '{"boundary":"%s","failed":%d,"warnings":%d,"inconclusive":%d%s,"gates":[%s],"attestation":%s}\n' \
+            "$BOUNDARY" "$FAILED" "$WARNINGS" "$INCONCLUSIVE" "$override_field" "$joined" "$ATTESTATION"
     else
-        printf '{"boundary":"%s","failed":%d,"warnings":%d%s,"gates":[%s]}\n' \
-            "$BOUNDARY" "$FAILED" "$WARNINGS" "$override_field" "$joined"
+        printf '{"boundary":"%s","failed":%d,"warnings":%d,"inconclusive":%d%s,"gates":[%s]}\n' \
+            "$BOUNDARY" "$FAILED" "$WARNINGS" "$INCONCLUSIVE" "$override_field" "$joined"
     fi
 else
-    echo "gates: boundary=$BOUNDARY failed=$FAILED warnings=$WARNINGS"
+    # The count is named only when there is one, so the line is otherwise
+    # as before.
+    inconclusive_field=""
+    [[ "$INCONCLUSIVE" -gt 0 ]] && inconclusive_field=" inconclusive=$INCONCLUSIVE"
+    echo "gates: boundary=$BOUNDARY failed=$FAILED warnings=$WARNINGS$inconclusive_field"
     if [[ "$POLICY_OVERRIDE_APPLIED" == "true" ]]; then
         echo "  [override] policy -- GATES_POLICY_FILE=$POLICY_OVERRIDE was enforced instead of the repository's policy"
     elif [[ -n "$POLICY_OVERRIDE" ]]; then
@@ -1179,7 +1257,7 @@ else
             # hand, a failed gate's output goes to the log too.
             if [[ -n "$kept" && "$kept" != withheld:* ]]; then
                 echo "    output: $kept"
-                if [[ "$BOUNDARY" == "ci" && "$status" == "fail" ]]; then
+                if [[ "$BOUNDARY" == "ci" && ( "$status" == "fail" || "$status" == "inconclusive" ) ]]; then
                     gates_output_log "$name" "$PROJECT_ROOT/$kept"
                 fi
             fi

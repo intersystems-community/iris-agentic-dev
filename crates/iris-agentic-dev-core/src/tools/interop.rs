@@ -205,6 +205,37 @@ pub async fn interop_production_status_impl(
     }
 }
 
+/// The line every production builder writes its verdict behind (#211).
+const VERDICT_MARKER: &str = "IAD_VERDICT:";
+/// The whole verdict line for success.
+const VERDICT_OK: &str = "IAD_VERDICT:OK";
+/// The verdict prefix for failure; the status text follows it.
+const VERDICT_ERROR: &str = "IAD_VERDICT:ERROR:";
+
+/// The verdict a production builder wrote: `Ok` for `IAD_VERDICT:OK`, the status text for
+/// `IAD_VERDICT:ERROR:<text>`, and the whole output when no verdict line is there.
+///
+/// Only the last marker line counts. From IRIS 2026.3 on Unix, `StartProduction` and
+/// `UpdateProduction` run Ens.Director in a Work Queue Manager worker, and `Ens.Util.Log` writes
+/// the worker's log lines ("... starting...", "... started.") to the caller's device. Those lines
+/// arrive in the capture file ahead of the verdict, in the instance's locale, so comparing the
+/// whole output against "OK" reported a production that had started as INTEROP_ERROR.
+pub fn director_verdict(output: &str) -> Result<(), String> {
+    let verdict = output
+        .lines()
+        .map(str::trim)
+        .rfind(|l| l.starts_with(VERDICT_MARKER));
+    match verdict {
+        Some(VERDICT_OK) => Ok(()),
+        Some(v) => Err(v
+            .strip_prefix(VERDICT_ERROR)
+            .unwrap_or(v)
+            .trim()
+            .to_string()),
+        None => Err(output.trim().to_string()),
+    }
+}
+
 /// `Ens.Director.StartProduction` — device snapshot, call, device restore, then the verdict.
 ///
 /// StartProduction brings up the production's jobs, and starting a job can leave the current device
@@ -217,7 +248,7 @@ pub fn build_production_start_code(production: &str) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).StartProduction({})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         crate::objectscript::os_str_expr(production)
     )
 }
@@ -233,7 +264,7 @@ pub fn build_production_stop_code(timeout: u32, force: bool) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).StopProduction({},{})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         timeout,
         if force { 1 } else { 0 }
     )
@@ -249,7 +280,7 @@ pub fn build_production_update_code(timeout: u32, force: bool) -> String {
         r#"Set tIO=$IO
 Set sc=##class(Ens.Director).UpdateProduction({},{})
 Use tIO
-If $System.Status.IsError(sc) {{ Write "ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write "OK" }}"#,
+If $System.Status.IsError(sc) {{ Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) }} Else {{ Write !,"IAD_VERDICT:OK" }}"#,
         timeout,
         if force { 1 } else { 0 }
     )
@@ -265,7 +296,7 @@ pub fn build_production_recover_code() -> String {
     r#"Set tIO=$IO
 Set sc=##class(Ens.Director).RecoverProduction()
 Use tIO
-If $System.Status.IsError(sc) { Write "ERROR:"_$System.Status.GetErrorText(sc) } Else { Write "OK" }"#
+If $System.Status.IsError(sc) { Write !,"IAD_VERDICT:ERROR:"_$System.Status.GetErrorText(sc) } Else { Write !,"IAD_VERDICT:OK" }"#
         .to_string()
 }
 
@@ -286,14 +317,10 @@ pub async fn interop_production_start_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Running"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Running"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -321,14 +348,10 @@ pub async fn interop_production_stop_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Stopped"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Stopped"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -356,14 +379,12 @@ pub async fn interop_production_update_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => {
                 ok_json(serde_json::json!({"success": true, "message": "Production updated"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
             }
-        }
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -421,14 +442,10 @@ pub async fn interop_production_recover_impl(
         .execute_via_generator(&code, &params.namespace, &client)
         .await
     {
-        Ok(output) => {
-            let raw = output.trim();
-            if raw == "OK" {
-                ok_json(serde_json::json!({"success": true, "state": "Running"}))
-            } else {
-                err_json("INTEROP_ERROR", raw)
-            }
-        }
+        Ok(output) => match director_verdict(&output) {
+            Ok(()) => ok_json(serde_json::json!({"success": true, "state": "Running"})),
+            Err(text) => err_json("INTEROP_ERROR", &text),
+        },
         Err(e) => err_json(
             if is_network_error(&e.to_string()) {
                 "IRIS_UNREACHABLE"
@@ -1068,6 +1085,87 @@ pub struct ProductionItemParams {
     pub settings: std::collections::HashMap<String, String>,
 }
 
+/// The opening of every `iris_production_item` write: find the running production and the item.
+/// Each failure writes its verdict behind [`VERDICT_MARKER`] and quits. The item name goes to IRIS
+/// only as an argument, never into a verdict, so a name holding a newline cannot add a verdict line
+/// of its own; [`production_item_verdict`] puts the name into the `ITEM_NOT_FOUND` message.
+fn production_item_preamble(item: &str) -> String {
+    format!(
+        r#"Set tIO=$IO
+Set tSC=##class(Ens.Director).GetProductionStatus(.n,.s)
+If $System.Status.IsError(tSC) {{ Write !,"IAD_VERDICT:ERROR:NO_PRODUCTION:"_$System.Status.GetErrorText(tSC) Quit }}
+If n="" {{ Write !,"IAD_VERDICT:ERROR:NO_PRODUCTION:No production running" Quit }}
+Set tProd=##class(Ens.Config.Production).%OpenId(n,,.tSC2)
+If '$IsObject(tProd) {{ Write !,"IAD_VERDICT:ERROR:INTEROP_ERROR:Cannot open production" Quit }}
+Set tItem=tProd.FindItemByConfigName({},,.tSC3)
+If '$IsObject(tItem) {{ Write !,"IAD_VERDICT:ERROR:ITEM_NOT_FOUND" Quit }}
+"#,
+        os_str_expr(item)
+    )
+}
+
+/// The close of every `iris_production_item` write: save, `UpdateProduction`, restore the device,
+/// then the verdict. `UpdateProduction` re-jobs the production's workers and can leave $IO on one
+/// of their devices, so the verdict is written only after `Use tIO`. From 2026.3 it also runs
+/// Ens.Director in a worker whose log lines reach the capture file first (#211), which is why the
+/// verdict sits behind the marker on a line of its own.
+const PRODUCTION_ITEM_SAVE_AND_UPDATE: &str = r#"Set tSC4=tProd.%Save()
+If $System.Status.IsError(tSC4) { Write !,"IAD_VERDICT:ERROR:INTEROP_ERROR:"_$System.Status.GetErrorText(tSC4) Quit }
+Set tSC5=##class(Ens.Director).UpdateProduction(10,0)
+Use tIO
+If $System.Status.IsError(tSC5) { Write !,"IAD_VERDICT:ERROR:UPDATE_FAILED:"_$System.Status.GetErrorText(tSC5) Quit }
+Write !,"IAD_VERDICT:OK""#;
+
+/// `iris_production_item` enable or disable: set the item's `Enabled` and update the production.
+pub fn build_production_item_enable_code(item: &str, enabled: bool) -> String {
+    format!(
+        "{}Set tItem.Enabled={}\n{PRODUCTION_ITEM_SAVE_AND_UPDATE}",
+        production_item_preamble(item),
+        if enabled { 1 } else { 0 }
+    )
+}
+
+/// `iris_production_item` set_settings: set each Host setting, adding the ones the item lacks,
+/// and update the production.
+pub fn build_production_item_settings_code(
+    item: &str,
+    settings: &std::collections::HashMap<String, String>,
+) -> String {
+    let mut code = production_item_preamble(item);
+    for (k, v) in settings {
+        code.push_str(&format!(
+            r#"Set tS=tItem.FindSettingByName({k},"Host")
+If '$IsObject(tS) {{ Set tS=##class(Ens.Config.Setting).%New() Set tS.Name={k} Set tS.Target="Host" Do tItem.Settings.Insert(tS) }}
+Set tS.Value={v}
+"#,
+            k = os_str_expr(k),
+            v = os_str_expr(v)
+        ));
+    }
+    code.push_str(PRODUCTION_ITEM_SAVE_AND_UPDATE);
+    code
+}
+
+/// What an `iris_production_item` write came to: `Ok` for `IAD_VERDICT:OK`, else the error code
+/// and message. The verdict is read by [`director_verdict`]; output with no verdict line is an
+/// `INTEROP_ERROR` carrying that output, as before.
+pub fn production_item_verdict(output: &str, item: &str) -> Result<(), (&'static str, String)> {
+    director_verdict(output).map_err(|text| {
+        if text == "ITEM_NOT_FOUND" {
+            return ("ITEM_NOT_FOUND", format!("Item not found: {item}"));
+        }
+        for code in ["NO_PRODUCTION", "UPDATE_FAILED", "INTEROP_ERROR"] {
+            if let Some(msg) = text
+                .strip_prefix(code)
+                .and_then(|rest| rest.strip_prefix(':'))
+            {
+                return (code, msg.to_string());
+            }
+        }
+        ("INTEROP_ERROR", text)
+    })
+}
+
 pub async fn interop_production_item_impl(
     iris: Option<&IrisConnection>,
     params: ProductionItemParams,
@@ -1084,45 +1182,14 @@ pub async fn interop_production_item_impl(
 
     match params.action.as_str() {
         "enable" | "disable" => {
-            let enabled_val = if params.action == "enable" { "1" } else { "0" };
-            // `UpdateProduction` re-jobs the production's workers and can leave $IO pointing at
-            // one of their devices, so every Write after it — the verdict and the error text
-            // alike — has to run on the device this snippet started on. Without the snapshot the
-            // caller reads an empty result for an update that ran.
-            let code = format!(
-                r#"Set tIO=$IO
-Set tSC=##class(Ens.Director).GetProductionStatus(.n,.s)
-If $System.Status.IsError(tSC) {{ Write "ERROR:NO_PRODUCTION:"_$System.Status.GetErrorText(tSC) Quit }}
-If n="" {{ Write "ERROR:NO_PRODUCTION:No production running" Quit }}
-Set tProd=##class(Ens.Config.Production).%OpenId(n,,.tSC2)
-If '$IsObject(tProd) {{ Write "ERROR:INTEROP_ERROR:Cannot open production" Quit }}
-Set tItem=tProd.FindItemByConfigName({item},,.tSC3)
-If '$IsObject(tItem) {{ Write "ERROR:ITEM_NOT_FOUND:Item not found: "_{item} Quit }}
-Set tItem.Enabled={enabled_val}
-Set tSC4=tProd.%Save()
-If $System.Status.IsError(tSC4) {{ Write "ERROR:INTEROP_ERROR:"_$System.Status.GetErrorText(tSC4) Quit }}
-Set tSC5=##class(Ens.Director).UpdateProduction(10,0)
-Use tIO
-If $System.Status.IsError(tSC5) {{ Write "ERROR:UPDATE_FAILED:"_$System.Status.GetErrorText(tSC5) Quit }}
-Write "OK""#
-            );
+            let code = build_production_item_enable_code(&params.item, params.action == "enable");
             match iris.execute_via_generator(&code, ns, &client).await {
-                Ok(out) => {
-                    let out = out.trim();
-                    if out == "OK" {
-                        ok_json(
-                            serde_json::json!({"success":true,"item":params.item,"enabled":params.action=="enable"}),
-                        )
-                    } else if let Some(msg) = out.strip_prefix("ERROR:ITEM_NOT_FOUND:") {
-                        err_json("ITEM_NOT_FOUND", msg)
-                    } else if let Some(msg) = out.strip_prefix("ERROR:NO_PRODUCTION:") {
-                        err_json("NO_PRODUCTION", msg)
-                    } else if let Some(msg) = out.strip_prefix("ERROR:UPDATE_FAILED:") {
-                        err_json("UPDATE_FAILED", msg)
-                    } else {
-                        err_json("INTEROP_ERROR", out)
-                    }
-                }
+                Ok(out) => match production_item_verdict(&out, &params.item) {
+                    Ok(()) => ok_json(
+                        serde_json::json!({"success":true,"item":params.item,"enabled":params.action=="enable"}),
+                    ),
+                    Err((code, msg)) => err_json(code, &msg),
+                },
                 Err(e) => err_json(
                     if is_network_error(&e.to_string()) {
                         "IRIS_UNREACHABLE"
@@ -1190,54 +1257,14 @@ Set tKey="" For {{ Set tSetting=tItem.Settings.GetNext(.tKey) Quit:tKey=""
                     "set_settings requires at least one setting",
                 );
             }
-            // Build ObjectScript to set each setting then UpdateProduction
-            let mut setting_lines = String::new();
-            for (k, v) in &params.settings {
-                let k_expr = os_str_expr(k);
-                let v_expr = os_str_expr(v);
-                setting_lines.push_str(&format!(
-                    r#"Set tS=tItem.FindSettingByName({k},"Host")
-If '$IsObject(tS) {{ Set tS=##class(Ens.Config.Setting).%New() Set tS.Name={k} Set tS.Target="Host" Do tItem.Settings.Insert(tS) }}
-Set tS.Value={v}
-"#,
-                    k = k_expr,
-                    v = v_expr
-                ));
-            }
-            // Same $IO discipline as the enable/disable branch above: snapshot before, `Use tIO`
-            // immediately after `UpdateProduction`, then write the verdict.
-            let code = format!(
-                r#"Set tIO=$IO
-Set tSC=##class(Ens.Director).GetProductionStatus(.n,.s)
-If $System.Status.IsError(tSC)||n="" {{ Write "ERROR:NO_PRODUCTION:No production running" Quit }}
-Set tProd=##class(Ens.Config.Production).%OpenId(n,,.tSC2)
-If '$IsObject(tProd) {{ Write "ERROR:INTEROP_ERROR:Cannot open production" Quit }}
-Set tItem=tProd.FindItemByConfigName({item},,.tSC3)
-If '$IsObject(tItem) {{ Write "ERROR:ITEM_NOT_FOUND:Item not found: "_{item} Quit }}
-{setting_lines}Set tSC4=tProd.%Save()
-If $System.Status.IsError(tSC4) {{ Write "ERROR:INTEROP_ERROR:"_$System.Status.GetErrorText(tSC4) Quit }}
-Set tSC5=##class(Ens.Director).UpdateProduction(10,0)
-Use tIO
-If $System.Status.IsError(tSC5) {{ Write "ERROR:UPDATE_FAILED:"_$System.Status.GetErrorText(tSC5) Quit }}
-Write "OK""#
-            );
+            let code = build_production_item_settings_code(&params.item, &params.settings);
             match iris.execute_via_generator(&code, ns, &client).await {
-                Ok(out) => {
-                    let out = out.trim();
-                    if out == "OK" {
-                        ok_json(
-                            serde_json::json!({"success":true,"item":params.item,"message":"Settings updated and production updated"}),
-                        )
-                    } else if let Some(msg) = out.strip_prefix("ERROR:ITEM_NOT_FOUND:") {
-                        err_json("ITEM_NOT_FOUND", msg)
-                    } else if let Some(msg) = out.strip_prefix("ERROR:NO_PRODUCTION:") {
-                        err_json("NO_PRODUCTION", msg)
-                    } else if let Some(msg) = out.strip_prefix("ERROR:UPDATE_FAILED:") {
-                        err_json("UPDATE_FAILED", msg)
-                    } else {
-                        err_json("INTEROP_ERROR", out)
-                    }
-                }
+                Ok(out) => match production_item_verdict(&out, &params.item) {
+                    Ok(()) => ok_json(
+                        serde_json::json!({"success":true,"item":params.item,"message":"Settings updated and production updated"}),
+                    ),
+                    Err((code, msg)) => err_json(code, &msg),
+                },
                 Err(e) => err_json(
                     if is_network_error(&e.to_string()) {
                         "IRIS_UNREACHABLE"
