@@ -553,8 +553,38 @@ fn a_udl_class_that_writes_an_html_doctype_is_not_refused_for_it() {
                XData UrlMap [ XMLNamespace = \"http://www.intersystems.com/urlmap\" ]\n{\n\
                <Routes><Route Url=\"/\" Method=\"GET\" Call=\"Index\"/></Routes>\n}\n\n\
                ClassMethod Index() As %Status\n{\n    Write \"<!DOCTYPE html><html></html>\"\n    \
-               Write \"<!ENTITY x>\"\n    Quit $$$OK\n}\n\n}\n";
+               Quit $$$OK\n}\n\n}\n";
     assert_eq!(check(udl, &[]), None, "{udl}");
+}
+
+/// Past the prolog, a DTD that can define something is still refused wherever it sits: an entity
+/// declaration, an internal subset, or an external identifier. How IRIS parses a UDL `Storage`
+/// body is not measured, so a DTD at the top of one must not get through.
+#[test]
+fn a_dtd_that_can_define_an_entity_is_refused_anywhere() {
+    for decl in [
+        "<!DOCTYPE x [<!ENTITY g \"^ROUTINE\">]>",
+        "<!doctype x\n[ ]>",
+        "<!DOCTYPE x SYSTEM \"g.dtd\">",
+        "<!DOCTYPE x PUBLIC \"-//x//EN\" \"g.dtd\">",
+        "<!ENTITY g \"^ROUTINE\">",
+    ] {
+        let udl = format!(
+            "Class IadSec.P Extends %Persistent\n{{\n\nStorage Default\n{{\n{decl}\n\
+             <DataLocation>&g;</DataLocation>\n<Type>%Storage.Persistent</Type>\n}}\n\n}}\n"
+        );
+        assert_eq!(code(&check(&udl, &[])), "CODE_EDIT_BLOCKED", "{decl}");
+        let method = format!(
+            "Class IadSec.Page Extends %RegisteredObject\n{{\n\nClassMethod Index()\n{{\n    \
+             Write \"{}\"\n}}\n\n}}\n",
+            decl.replace('"', "\"\"")
+        );
+        assert_eq!(
+            code(&check(&method, &[])),
+            "CODE_EDIT_BLOCKED",
+            "in a method: {decl}"
+        );
+    }
 }
 
 /// M3. Parameter forms the reader missed: `<Default>` with attributes or space, an encoded name,

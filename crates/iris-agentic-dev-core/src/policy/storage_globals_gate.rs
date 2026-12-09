@@ -92,15 +92,35 @@ pub fn check_storage_globals(
         .find_map(|(source, raw)| judge(&source, &raw, blocklist, server, doc_name))
 }
 
-/// The DTD or entity declaration `content` opens with, if it has one: `<!doctype` or `<!entity`
-/// in any case. Both gates refuse such a document, because the parser expands what it defines
+/// The DTD or entity declaration in `content` that a gate refuses, if any: `<!doctype` or
+/// `<!entity` in any case. Both gates refuse such a document, because the parser expands what it defines
 /// into text neither reads.
 ///
-/// Only the prolog is read: a byte-order mark, whitespace, the XML declaration, processing
-/// instructions and comments may stand ahead of the declaration. A DTD anywhere else is a fatal
-/// error to an XML parser, and an entity declaration exists only inside one, so a UDL class that
-/// writes `<!DOCTYPE html>` in a method is text, not a declaration.
+/// In the prolog (after a byte-order mark, whitespace, the XML declaration, processing
+/// instructions and comments) any DTD counts. Past it, a DTD counts when it can define something:
+/// an entity declaration, or a `<!DOCTYPE` with an internal subset or a `SYSTEM`/`PUBLIC`
+/// identifier. How IRIS parses a UDL `Storage` body is not measured, so those are refused
+/// wherever they sit. A bare `<!DOCTYPE html>` that a UDL method writes defines nothing and passes.
 pub(crate) fn dtd_declaration(content: &str) -> Option<&'static str> {
+    if let Some(declaration) = prolog_dtd(content) {
+        return Some(declaration);
+    }
+    let lower = content.to_ascii_lowercase();
+    if lower.contains("<!entity") {
+        return Some("<!entity");
+    }
+    lower
+        .match_indices("<!doctype")
+        .any(|(at, _)| {
+            let decl = &lower[at..];
+            let decl = decl.split_once('>').map_or(decl, |(head, _)| head);
+            decl.contains('[') || decl.contains("system") || decl.contains("public")
+        })
+        .then_some("<!doctype")
+}
+
+/// The DTD or entity declaration that opens `content`'s prolog, if any.
+fn prolog_dtd(content: &str) -> Option<&'static str> {
     let mut rest = content.trim_start_matches('\u{feff}');
     loop {
         rest = rest.trim_start();
