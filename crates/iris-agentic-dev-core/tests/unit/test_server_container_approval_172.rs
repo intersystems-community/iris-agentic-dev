@@ -367,7 +367,9 @@ fn member_names(
 #[test]
 fn a_servers_json_entry_under_a_reserved_name_is_not_loaded() {
     // `iris_add_server` refuses these names, but the file can be written another way: the
-    // loader refuses them too (Frank's S3, round 3).
+    // loader refuses them too (Frank's S3, round 3). With `IRIS_HOST` set, `_env` is a real member
+    // built from the environment, so the shell's variables are cleared first.
+    let _env = iris_agentic_dev_core::testing::EnvGuard::clean();
     for name in ["default", "_env"] {
         let pool = load_pool_from_fleet(
             servers_with(name, None, None),

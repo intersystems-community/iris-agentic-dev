@@ -186,11 +186,12 @@ fn a_name_that_is_not_code_is_still_left_alone() {
 fn a_dtd_after_text_the_decoder_shrinks_is_refused_without_a_panic() {
     // The DTD sits at a raw offset past a comment; decoded, that offset can fall inside a
     // two-byte character, which used to panic when the refusal located the line. Both parities.
+    // The comment is in the prolog, the one place a DTD can stand.
     let padding = "x".repeat(30);
     for lead in ["", "a"] {
         let tail = format!("{lead}{}", "é".repeat(40));
         let content = format!(
-            "<?xml version=\"1.0\"?>\n<Export><!-- {padding} --><!DOCTYPE a [<!ENTITY g \"1\">]>{tail}</Export>\n"
+            "<?xml version=\"1.0\"?>\n<!-- {padding}{tail} --><!DOCTYPE a [<!ENTITY g \"1\">]><Export>{tail}</Export>\n"
         );
         assert_refused!(&content, "My.X.cls");
     }

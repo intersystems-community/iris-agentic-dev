@@ -163,8 +163,8 @@ async fn an_entry_with_a_wrong_password_and_a_container_does_not_run_in_the_cont
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(52780);
-    let container =
-        std::env::var("IAD_CSP172_CONTAINER").unwrap_or_else(|_| "iris-dev-iris".into());
+    let container = std::env::var("IAD_CSP172_CONTAINER")
+        .unwrap_or_else(|_| iris_agentic_dev_core::testing::live_container());
     let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
     let pass = std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the live IRIS");
     let conn = IrisConnection::new(
@@ -260,8 +260,8 @@ async fn run_through_unreachable_entry(approve: bool, entry_account: bool) -> se
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(52780);
-    let container =
-        std::env::var("IAD_CSP172_CONTAINER").unwrap_or_else(|_| "iris-dev-iris".into());
+    let container = std::env::var("IAD_CSP172_CONTAINER")
+        .unwrap_or_else(|_| iris_agentic_dev_core::testing::live_container());
     let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
     let pass = std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the live IRIS");
     let conn = IrisConnection::new(
@@ -401,8 +401,8 @@ async fn an_approved_entry_saved_again_without_its_service_account_does_not_run_
 #[tokio::test]
 #[ignore]
 async fn iads_own_terminal_calls_run_as_the_members_service_account() {
-    let container =
-        std::env::var("IAD_CSP172_CONTAINER").unwrap_or_else(|_| "iris-dev-iris".into());
+    let container = std::env::var("IAD_CSP172_CONTAINER")
+        .unwrap_or_else(|_| iris_agentic_dev_core::testing::live_container());
     let user = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".into());
     let account = std::env::var("IAD_CSP172_SERVICE_USER").unwrap_or_else(|_| user.clone());
     let mut conn = IrisConnection::new(

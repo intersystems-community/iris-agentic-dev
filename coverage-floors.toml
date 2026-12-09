@@ -76,6 +76,7 @@ overall = 88
 "src/policy/gate.rs"                  = 95
 "src/policy/patterns.rs"              = 98
 "src/policy/refusal.rs"               = 89
+"src/policy/storage_globals_gate.rs"  = 94
 "src/policy/system_blocklist_gate.rs" = 98
 
 # skill_install/ — installer helpers

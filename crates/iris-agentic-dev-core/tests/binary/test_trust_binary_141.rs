@@ -142,7 +142,7 @@ const RAISING: &str =
 
 fn trust_entry(ws_file: &Path) -> String {
     format!(
-        "[[trust]]\npath = {:?}\nformat = 1\nsettings = ['connection = \"http://127.0.0.1:2\"', 'connection.namespace = \"PROD\"', 'write_tools_enabled = true']\ntrusted_at = \"2026-10-23T00:00:00Z\"\n",
+        "[[trust]]\npath = {:?}\nformat = 1\nsettings = ['connection = \"http://127.0.0.1:2\"', 'connection.credentials = \"http://127.0.0.1:2\"', 'connection.namespace = \"PROD\"', 'write_tools_enabled = true']\ntrusted_at = \"2026-10-23T00:00:00Z\"\n",
         ws_file.to_string_lossy()
     )
 }
@@ -615,8 +615,18 @@ fn an_untrusted_template_that_tightens_what_the_system_mode_implies_applies() {
     let env = Env::new(
         "host = \"127.0.0.1\"\nweb_port = 2\nnamespace = \"PROD\"\n[policy.default]\nmcpTemplate = \"dev\"\n",
     );
-    // Writes forced on at launch, so the write gate does not answer before the template does.
-    let mut s = Session::start(&env.home, &env.proj, &[("IRIS_WRITE_TOOLS_ENABLED", "1")]);
+    // Writes forced on at launch, so the write gate does not answer before the template does. The
+    // launch names the same server, because a launch setting does not loosen a loopback address
+    // only a project file chose (1.7.2).
+    let mut s = Session::start(
+        &env.home,
+        &env.proj,
+        &[
+            ("IRIS_WRITE_TOOLS_ENABLED", "1"),
+            ("IRIS_HOST", "127.0.0.1"),
+            ("IRIS_WEB_PORT", "2"),
+        ],
+    );
     let cfg = s.body("check_config", json!({}));
     let ids: Vec<&str> = cfg["set_aside"]
         .as_array()

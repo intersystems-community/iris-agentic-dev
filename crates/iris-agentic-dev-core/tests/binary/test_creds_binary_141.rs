@@ -280,20 +280,29 @@ fn discovery_sends_no_credential_to_a_listener_that_is_not_iris() {
         "identification came first: {heads:?}"
     );
 
-    let skipped: Vec<u64> = body["discovery"]["skipped"]
+    // `IRIS_WEB_PORT` names no port here, so the one probe went as `_SYSTEM`/`SYS` and the
+    // environment's password stayed home (1.7.2).
+    assert_eq!(
+        basic_credentials(&heads[first_auth]).as_deref(),
+        Some("_SYSTEM:SYS"),
+        "{heads:?}"
+    );
+    assert!(heads.iter().all(|h| !h.contains(SENTINEL)), "{heads:?}");
+
+    let skipped = body["discovery"]["skipped"]
         .as_array()
-        .unwrap_or_else(|| panic!("check_config.discovery.skipped missing: {body}"))
-        .iter()
-        .map(|s| s["port"].as_u64().unwrap())
-        .collect();
-    assert!(
-        skipped.contains(&(mentions_iris.port as u64)),
-        "{skipped:?}"
-    );
-    assert!(
-        !skipped.contains(&(portal.port as u64)),
-        "an identified listener is not skipped: {skipped:?}"
-    );
+        .unwrap_or_else(|| panic!("check_config.discovery.skipped missing: {body}"));
+    let reason = |port: u16| {
+        skipped
+            .iter()
+            .find(|s| s["port"].as_u64() == Some(u64::from(port)))
+            .map(|s| s["reason"].as_str().unwrap_or_default().to_string())
+    };
+    assert!(reason(mentions_iris.port).is_some(), "{skipped:?}");
+    // The identified listener is listed only for the credentials held back from it.
+    if let Some(r) = reason(portal.port) {
+        assert!(r.contains("identified as IRIS"), "{skipped:?}");
+    }
 }
 
 // ── T-R4b-B03: certificate checks are decided per connection ──────────────────────────────────

@@ -95,11 +95,32 @@ pub fn check_storage_globals(
 /// The DTD or entity declaration `content` opens with, if it has one: `<!doctype` or `<!entity`
 /// in any case. Both gates refuse such a document, because the parser expands what it defines
 /// into text neither reads.
+///
+/// Only the prolog is read: a byte-order mark, whitespace, the XML declaration, processing
+/// instructions and comments may stand ahead of the declaration. A DTD anywhere else is a fatal
+/// error to an XML parser, and an entity declaration exists only inside one, so a UDL class that
+/// writes `<!DOCTYPE html>` in a method is text, not a declaration.
 pub(crate) fn dtd_declaration(content: &str) -> Option<&'static str> {
-    let lower = content.to_ascii_lowercase();
-    ["<!doctype", "<!entity"]
-        .into_iter()
-        .find(|declaration| lower.contains(declaration))
+    let mut rest = content.trim_start_matches('\u{feff}');
+    loop {
+        rest = rest.trim_start();
+        let (body, close) = if let Some(body) = rest.strip_prefix("<?") {
+            (body, "?>")
+        } else if let Some(body) = rest.strip_prefix("<!--") {
+            (body, "-->")
+        } else {
+            break;
+        };
+        // An instruction or comment that never closes swallows the rest: a parser reads no
+        // declaration after it.
+        let end = body.find(close)?;
+        rest = &body[end + close.len()..];
+    }
+    ["<!doctype", "<!entity"].into_iter().find(|declaration| {
+        rest.as_bytes()
+            .get(..declaration.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(declaration.as_bytes()))
+    })
 }
 
 /// Whether `content` is read as a class: its name ends `.cls` (after the trailing space or dots

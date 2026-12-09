@@ -234,11 +234,14 @@ async fn l04_the_websocket_terminal_logs_in_as_the_service_account_and_notices_a
     );
 }
 
-// ── L05: named servers with their own account ─────────────────────────────────
+// ── L05: a named server at the default's address ──────────────────────────────
 
+/// `dev2` sits at the default connection's address, so it is the default under another name
+/// (1.7.2): every tool runs as the default's service account, and the `service_username` saved in
+/// `servers.json` for it never takes effect.
 #[tokio::test]
 #[ignore]
-async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
+async fn l05_a_server_at_the_defaults_address_runs_every_tool_as_the_defaults_service_account() {
     let c = Container::live();
     let own = "iadT141L05";
     let own_pw = "Pw141L05x";
@@ -253,7 +256,7 @@ async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
     let grant = c.session(
         "USER",
         &format!(
-            "Set rs=$SYSTEM.SQL.Execute(\"GRANT INSERT,SELECT ON IadT141.Who TO {own}Rl\") Write \"GRANT=\",rs.%SQLCODE,!"
+            "Set rs=$SYSTEM.SQL.Execute(\"GRANT INSERT,SELECT ON IadT141.Who TO {own}Rl,{env_user}Rl\") Write \"GRANT=\",rs.%SQLCODE,!"
         ),
     );
     assert!(grant.contains("GRANT=0"), "{grant}");
@@ -287,10 +290,14 @@ async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
         json!({"code": "Write $USERNAME", "server": "dev2"}),
     )
     .await;
-    assert_eq!(who["output"].as_str().map(str::trim), Some(own), "{who}");
+    assert_eq!(
+        who["output"].as_str().map(str::trim),
+        Some(env_user),
+        "{who}"
+    );
     assert_eq!(
         who["identity"]["source"],
-        json!("service_account_server"),
+        json!("service_account_env"),
         "{who}"
     );
     assert_eq!(who["identity"]["verified"], json!(true), "{who}");
@@ -318,7 +325,7 @@ async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
         json!({"class": "%SYSTEM.Process", "method": "UserName", "server": "dev2"}),
     )
     .await;
-    assert!(method.to_string().contains(own), "{method}");
+    assert!(method.to_string().contains(env_user), "{method}");
 
     let insert = call(
         &r,
@@ -328,7 +335,7 @@ async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
     .await;
     assert_eq!(insert["success"], json!(true), "{insert}");
     let row = c.session("USER", "Set rs=$SYSTEM.SQL.Execute(\"SELECT U FROM IadT141.Who\") Do rs.%Next() Write \"ROW=\",rs.U,!");
-    assert!(row.contains(&format!("ROW={own}")), "{row}");
+    assert!(row.contains(&format!("ROW={env_user}")), "{row}");
 
     let set = call(
         &r,
@@ -339,7 +346,7 @@ async fn l05_a_named_server_runs_every_tool_as_its_own_service_account() {
     assert_eq!(set["success"], json!(true), "{set}");
     assert_eq!(
         set["identity"]["user"].as_str().map(str::to_lowercase),
-        Some(own.to_lowercase()),
+        Some(env_user.to_lowercase()),
         "{set}"
     );
 

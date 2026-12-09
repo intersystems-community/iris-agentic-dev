@@ -6,16 +6,18 @@
 //! the first entry's `CSPSESSIONID` and IRIS ran the agent's code as that account. The key holds a
 //! fingerprint of the password too, so the wrong one gets its own client and IRIS checks it.
 //!
-//! It creates an account, so it runs on a throwaway IRIS, never `iris-dev-iris`. Start one with
-//! `docker run` and a CPF merge that clears `_SYSTEM`'s password change (no terminal needed; the
-//! account is created over Atelier as `_SYSTEM`), then:
+//! It creates an account, so it runs on the throwaway IRIS (`testing::ThrowawayIris`), never
+//! `iris-dev-iris`. The two entries name the container's bridge address: an entry at the primary
+//! connection's address is the default under another name and never uses an account of its own
+//! (1.7.2), so a loopback entry would test nothing.
 //!
-//! IAD_CSP172_SVC_PORT=39783 cargo test --features testing --test integration \
+//! cargo test --features testing --test integration \
 //!   test_csp_service_password_172_live -- --include-ignored --test-threads=1
 
 use iris_agentic_dev_core::iris::config_sources::{ConfigSnapshot, LoadInputs, CONFIG_FILE_NAME};
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
 use iris_agentic_dev_core::skills::SkillRegistry;
+use iris_agentic_dev_core::testing::{ThrowawayIris, THROWAWAY_IRIS_NAME};
 use iris_agentic_dev_core::tools::{IrisTools, Toolset};
 
 const USER: &str = "iadsvc172";
@@ -31,14 +33,26 @@ fn json(r: Result<rmcp::model::CallToolResult, String>) -> serde_json::Value {
 #[tokio::test]
 #[ignore]
 async fn a_wrong_service_password_does_not_ride_the_accounts_session() {
-    let Ok(port) = std::env::var("IAD_CSP172_SVC_PORT") else {
-        panic!("IAD_CSP172_SVC_PORT must name a throwaway IRIS's web port (this test creates an account)");
+    let Some(iris) = ThrowawayIris::start() else {
+        return;
     };
-    let port: u16 = port.parse().expect("a port number");
-    let pass =
-        std::env::var("IRIS_PASSWORD").expect("IRIS_PASSWORD must be set for the throwaway IRIS");
+    let pass = iris.password.to_string();
+    let inspect = std::process::Command::new("docker")
+        .args([
+            "inspect",
+            "-f",
+            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+            THROWAWAY_IRIS_NAME,
+        ])
+        .output()
+        .expect("must run the docker CLI");
+    let bridge = String::from_utf8_lossy(&inspect.stdout).trim().to_string();
+    assert!(
+        !bridge.is_empty(),
+        "premise: the throwaway's bridge address"
+    );
     let conn = IrisConnection::new(
-        format!("http://127.0.0.1:{port}"),
+        format!("http://{}:{}", iris.host, iris.web_port),
         "USER",
         "_SYSTEM",
         pass.clone(),
@@ -111,7 +125,7 @@ async fn a_wrong_service_password_does_not_ride_the_accounts_session() {
         let added = json(
             t.call_gated(
                 "iris_add_server",
-                serde_json::json!({"name": name, "host": "127.0.0.1", "port": port,
+                serde_json::json!({"name": name, "host": bridge, "port": 52773,
                     "namespace": "USER", "username": "_SYSTEM", "password": pass,
                     "service_username": USER, "service_password": service_password}),
             )

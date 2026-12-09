@@ -526,6 +526,37 @@ fn a_class_xml_with_a_doctype_or_entity_declaration_is_refused() {
     assert_eq!(code(&check(&lower, &[])), "CODE_EDIT_BLOCKED");
 }
 
+/// A DTD stands in the prolog or nowhere: a BOM, the XML declaration, comments and processing
+/// instructions ahead of it do not hide it.
+#[test]
+fn a_doctype_behind_a_bom_a_comment_or_a_processing_instruction_is_refused() {
+    let body = xml_storage("<DataLocation>^&r;</DataLocation>").replacen(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "",
+        1,
+    );
+    for prolog in [
+        "\u{feff}<!DOCTYPE Export [<!ENTITY r \"ROUTINE\">]>\n",
+        "<?xml version=\"1.0\"?>\n<!-- export -->\n<?pi x?>\n  <!DOCTYPE Export [<!ENTITY r \"ROUTINE\">]>\n",
+        "\n\t<!doctype Export [<!entity r \"ROUTINE\">]>",
+    ] {
+        let doc = format!("{prolog}{body}");
+        assert_eq!(code(&check(&doc, &[])), "CODE_EDIT_BLOCKED", "{prolog:?}");
+    }
+}
+
+/// A class that serves HTML writes `<!DOCTYPE html>` in a method. That is text in UDL, not a
+/// declaration, and the published Todo example's REST class was refused for it.
+#[test]
+fn a_udl_class_that_writes_an_html_doctype_is_not_refused_for_it() {
+    let udl = "Class IadSec.Page Extends %CSP.REST\n{\n\n\
+               XData UrlMap [ XMLNamespace = \"http://www.intersystems.com/urlmap\" ]\n{\n\
+               <Routes><Route Url=\"/\" Method=\"GET\" Call=\"Index\"/></Routes>\n}\n\n\
+               ClassMethod Index() As %Status\n{\n    Write \"<!DOCTYPE html><html></html>\"\n    \
+               Write \"<!ENTITY x>\"\n    Quit $$$OK\n}\n\n}\n";
+    assert_eq!(check(udl, &[]), None, "{udl}");
+}
+
 /// M3. Parameter forms the reader missed: `<Default>` with attributes or space, an encoded name,
 /// and an expression that IRIS evaluates.
 #[test]
@@ -697,4 +728,26 @@ fn a_defaultglobal_whose_extent_set_names_are_code_storage_is_refused() {
         check(ok, &[]).is_none(),
         "an application global still passes"
     );
+}
+
+/// The published example classes go through the gate as they are: the live test of the example
+/// caught the HTML `<!DOCTYPE>` refusal only after a 70-minute CI run.
+#[test]
+fn the_published_todo_example_classes_pass() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/todo-app");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "cls") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            assert_eq!(
+                check_storage_globals(&text, &name, &[], "s1"),
+                None,
+                "{name}"
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen >= 2, "the example's classes: {}", dir.display());
 }

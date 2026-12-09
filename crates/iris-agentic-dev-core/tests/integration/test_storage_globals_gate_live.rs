@@ -220,7 +220,8 @@ fn iris_compile_of_a_local_file_over_routine_is_refused_before_upload() {
 
 /// A stream `LOCATION` written with ObjectScript's doubled quotes, `"^|""%SYS""|ROUTINE"`, names
 /// `^ROUTINE` in %SYS. The gate had read it as `^|` and let the class through (review
-/// 2026-11-14); it is refused and never written.
+/// 2026-11-14); it is refused and never written. An extended reference cannot be checked, so the
+/// refusal names it as written.
 #[test]
 #[ignore]
 fn a_doubled_quote_location_into_sys_routine_is_refused_and_never_written() {
@@ -234,7 +235,7 @@ fn a_doubled_quote_location_into_sys_routine_is_refused_and_never_written() {
                 Property Body As %Stream.GlobalCharacter(LOCATION = \"^|\"\"%SYS\"\"|ROUTINE\");\n\n}\n";
     let (refused, is_error) = put(&mut mcp, name, text);
     assert_eq!(refused["error_code"], "CODE_EDIT_BLOCKED", "{refused}");
-    assert_eq!(refused["global"], "^ROUTINE", "{refused}");
+    assert_eq!(refused["global"], "^|\"%SYS\"|ROUTINE", "{refused}");
     assert!(is_error, "{refused}");
     assert_never_written(&mut mcp, name);
 }
