@@ -129,8 +129,9 @@ git push github vX.Y.Z
       `continue-on-error`, so a green workflow does not prove the upload: open the job and check it. "Version already
       published" is the usual silent case
 - [ ] `update-homebrew-tap` job passes
-- [ ] Approve the `release` environment when the run asks (twice: before `docker-publish`, then
-      before `publish-marketplace` and `update-homebrew-tap`)
+- [ ] Approve the `release` environment each time the run asks: three times, because four jobs use
+      it. First before `docker-publish`, then before `release` (which creates the GitHub release),
+      then once for `publish-marketplace` and `update-homebrew-tap` together
 - [ ] GitHub release page shows nine assets: the five bare binaries (linux-x86_64,
       linux-aarch64, macos-x86_64, macos-arm64, windows-x86_64.exe), the VSIX, the CycloneDX
       SBOM, `SHA256SUMS` and `SHA256SUMS.sigstore.json`
