@@ -6,7 +6,7 @@ This extension installs the iris-agentic-dev server, and each entry below is a s
 
 Upgrade if you run 1.7.1 or earlier and give an agent the write tier, or let it call `iris_add_server` and `iris_reload_pool`. 1.7.2 closes two holes. A class written through `iris_doc` could put its storage on the globals where IRIS keeps code, and then `iris_query` could read them. A server entry with a wrong password could run in the account's live IRIS session, or fall back to the operator's container. Several fixes for IRIS 2026.3 and a crash in `iris_execute` ride along.
 
-Security advisories: [GHSA-4q59-h2x2-2jmx](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-4q59-h2x2-2jmx) (storage globals) and `<GHSA-session>` (CSP session and container fallback).
+Security advisories: [GHSA-4q59-h2x2-2jmx](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-4q59-h2x2-2jmx) (storage globals) and [GHSA-gwfc-238m-4572](https://github.com/intersystems-community/iris-agentic-dev/security/advisories/GHSA-gwfc-238m-4572) (CSP session and container fallback).
 
 Run `check_config` first if a call that worked on 1.7.1 is refused now. It lists what iad set aside and why.
 
