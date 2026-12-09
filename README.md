@@ -6,6 +6,9 @@ from any MCP-compatible agent or from the command line.
 
 Requires IRIS 2023.1 or later. Works with native IRIS on Windows or Linux, and with Docker.
 
+**Coding agents:** start with the [agent brief](docs/agent-brief.md). It says how to connect, which
+skills to load, which tool chains work, and what iad does not do.
+
 ---
 
 ## Pick your mode
