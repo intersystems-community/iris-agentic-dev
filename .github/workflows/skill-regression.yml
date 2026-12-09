@@ -29,6 +29,9 @@ permissions:
 jobs:
   canary:
     runs-on: ubuntu-latest
+    # The model keys live in the `nightly` environment, which only master may use, so a workflow
+    # pushed to another branch cannot read them.
+    environment: nightly
     # Three sessions is about a minute of agent time. The rest is setup: npm, the binary
     # download, and the IRIS container's ~90 s start plus the Atelier wait. 30 covers a slow
     # runner and a cold npm cache without letting a wedged session hold a runner for hours.
