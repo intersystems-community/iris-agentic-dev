@@ -5,7 +5,8 @@
 //! fix `iris_doc` and `iris_compile` read it as success. The assertions hold under any locale; on
 //! a `jpuw` instance they fail without the fix.
 //!
-//! The fixture is a throwaway source-control class, `Iad234.ScmHook`, installed in a scratch
+//! The fixture is a throwaway account, `IadUser234` with `%All` and a password made for the run, and a
+//! throwaway source-control class, `Iad234.ScmHook`, installed in a scratch
 //! namespace `IAD234SC` that shares the USER database. It refuses saves and deletes of
 //! `Iad234.Target` while `^Iad234Block` is 1. Everything is put back when the fixture is dropped,
 //! a failed assertion included.
@@ -17,11 +18,12 @@
 //! ```
 
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
-use iris_agentic_dev_core::testing::{EnvGuard, LiveTarget};
+use iris_agentic_dev_core::testing::{iris_client, EnvGuard, LiveTarget};
 use iris_agentic_dev_core::tools::{IrisTools, Toolset};
 use serde_json::{json, Value};
 
 const NS: &str = "IAD234SC";
+const USER: &str = "IadUser234";
 const HOOK: &str = "Iad234.ScmHook";
 const TARGET: &str = "Iad234.Target";
 const TARGET_DOC: &str = "Iad234.Target.cls";
@@ -52,13 +54,20 @@ fn session(ns: &str, code: &str) -> String {
     LiveTarget::from_env().session(ns, code)
 }
 
-fn conn() -> IrisConnection {
-    let t = LiveTarget::from_env();
+fn scratch_password() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    format!("Iad{}x{nanos}", std::process::id())
+}
+
+fn conn(password: &str) -> IrisConnection {
     IrisConnection::new(
-        t.base_url(),
+        LiveTarget::from_env().base_url(),
         NS,
-        &t.username,
-        &t.password,
+        USER,
+        password,
         DiscoverySource::EnvVar,
     )
 }
@@ -71,7 +80,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         LiveTarget::from_env().assert_running();
-        // A run killed before its cleanup leaves the namespace and the classes behind.
+        // A run killed before its cleanup leaves the namespace, the classes and the account behind.
         cleanup();
         let out = session(
             "%SYS",
@@ -80,15 +89,20 @@ impl Fixture {
             ),
         );
         assert!(out.contains("NS:1"), "scratch namespace not created: {out}");
+        let password = scratch_password();
+        let out = session(
+            "%SYS",
+            &format!(
+                "Write \"USER:\",##class(Security.Users).Create(\"{USER}\",\"%All\",\"{password}\"),!"
+            ),
+        );
+        assert!(out.contains("USER:1"), "scratch account not created: {out}");
 
-        let target = LiveTarget::from_env();
-        let client = iris_agentic_dev_core::testing::live_client();
+        let base_url = LiveTarget::from_env().base_url();
+        let client = iris_client(USER, &password);
         let put = client
-            .put(format!(
-                "{}/api/atelier/v1/{NS}/doc/{HOOK}.cls",
-                target.base_url()
-            ))
-            .basic_auth(&target.username, Some(&target.password))
+            .put(format!("{base_url}/api/atelier/v1/{NS}/doc/{HOOK}.cls"))
+            .basic_auth(USER, Some(&password))
             .json(&json!({"enc": false, "content": HOOK_SOURCE}))
             .send()
             .await
@@ -96,10 +110,9 @@ impl Fixture {
         assert!(put.status().is_success(), "PUT hook: {}", put.status());
         let compile: Value = client
             .post(format!(
-                "{}/api/atelier/v1/{NS}/action/compile?flags=cuk",
-                target.base_url()
+                "{base_url}/api/atelier/v1/{NS}/action/compile?flags=cuk"
             ))
-            .basic_auth(&target.username, Some(&target.password))
+            .basic_auth(USER, Some(&password))
             .json(&json!([format!("{HOOK}.cls")]))
             .send()
             .await
@@ -122,7 +135,7 @@ impl Fixture {
         assert!(set.contains("SET:1"), "hook not installed: {set}");
 
         Fixture {
-            tools: IrisTools::for_test_gates_open(Some(conn()), Toolset::Merged).unwrap(),
+            tools: IrisTools::for_test_gates_open(Some(conn(&password)), Toolset::Merged).unwrap(),
         }
     }
 
@@ -155,8 +168,8 @@ impl Drop for Fixture {
     }
 }
 
-/// Unset the namespace's source-control class, delete the classes, the global and the scratch
-/// namespace. Safe to run when nothing is there.
+/// Unset the namespace's source-control class, delete the classes, the global, the scratch
+/// namespace and the scratch account. Safe to run when nothing is there.
 fn cleanup() {
     session(
         "%SYS",
@@ -173,6 +186,10 @@ fn cleanup() {
     session(
         "%SYS",
         &format!("If ##class(Config.Namespaces).Exists(\"{NS}\") {{ Do ##class(Config.Namespaces).Delete(\"{NS}\") }}"),
+    );
+    session(
+        "%SYS",
+        &format!("If ##class(Security.Users).Exists(\"{USER}\") {{ Do ##class(Security.Users).Delete(\"{USER}\") }}"),
     );
 }
 
