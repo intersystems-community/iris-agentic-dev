@@ -1858,14 +1858,19 @@ pub fn delete_outcome(status: reqwest::StatusCode, body: &str) -> DeleteOutcome 
 
 /// Check an Atelier PUT response body for errors.
 /// Handles two error shapes: traditional status.errors array and the 2026.2 case where
-/// status.errors is empty but result.status contains "ERROR" text.
+/// status.errors is empty but result.status contains "ERROR" text ("エラー" under `jpuw`).
 /// Returns Some(error_message) if an error is found, None if successful.
 pub fn check_atelier_put_errors(body: &serde_json::Value) -> Option<String> {
     atelier_error_text(body, "Document upload failed")
 }
 
+/// How a `%Status` error text starts, by locale. IRIS localizes the word: `enuw` writes
+/// `ERROR #5001: ...`, `jpuw` writes `エラー #5001: ...`.
+const STATUS_ERROR_PREFIXES: &[&str] = &["ERROR", "エラー"];
+
 /// The error a 2xx Atelier reply carries, if any: the first `status.errors` entry (`no_text` when
-/// it has no `error` string), else a `result.status` that starts with `ERROR`.
+/// it has no `error` string), else a `result.status` that starts with one of
+/// [`STATUS_ERROR_PREFIXES`].
 fn atelier_error_text(body: &serde_json::Value, no_text: &str) -> Option<String> {
     if let Some(first) = body["status"]["errors"]
         .as_array()
@@ -1874,7 +1879,13 @@ fn atelier_error_text(body: &serde_json::Value, no_text: &str) -> Option<String>
         return Some(first["error"].as_str().unwrap_or(no_text).to_string());
     }
     match body["result"]["status"].as_str() {
-        Some(text) if text.trim_start().starts_with("ERROR") => Some(text.trim().to_string()),
+        Some(text)
+            if STATUS_ERROR_PREFIXES
+                .iter()
+                .any(|p| text.trim_start().starts_with(p)) =>
+        {
+            Some(text.trim().to_string())
+        }
         _ => None,
     }
 }

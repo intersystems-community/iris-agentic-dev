@@ -91,6 +91,7 @@ mod test_isolation_141;
 mod test_journal_redact_141_live;
 mod test_journal_term_141_live;
 mod test_journal_walk_141_live;
+mod test_jpuw_error_prefix_234_live;
 mod test_live_reload_e2e;
 mod test_login_guard_141_live;
 mod test_lookup_empty_141_live;
