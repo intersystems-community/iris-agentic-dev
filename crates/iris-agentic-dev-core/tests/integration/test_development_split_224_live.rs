@@ -9,7 +9,7 @@
 
 use crate::support_identity_141::{Account, Container};
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection, TerminalTarget};
-use iris_agentic_dev_core::testing::LiveTarget;
+use iris_agentic_dev_core::testing::{iris_client, LiveTarget};
 
 const USER: &str = "iadT224";
 
@@ -70,7 +70,7 @@ async fn the_documented_atelier_role_for_this_instance_runs_code() {
     );
 
     let out = conn
-        .execute_via_generator("Write $USERNAME", "USER", &reqwest::Client::new())
+        .execute_via_generator("Write $USERNAME", "USER", &iris_client(USER, &pw))
         .await
         .expect("the documented role must run code");
     assert!(out.trim().eq_ignore_ascii_case(USER), "{out:?}");
