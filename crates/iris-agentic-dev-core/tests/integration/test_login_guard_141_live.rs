@@ -13,10 +13,35 @@ use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection, T
 use iris_agentic_dev_core::tools::exec::MarkerError;
 
 const USER: &str = "iadT141L02";
-const PW: &str = "Pw141L02x";
+/// A password for the scratch account, made per run. The tests never log in with it: the guard
+/// switches to the account from a `%All` session.
+fn scratch_password() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    format!("Iad{}x{nanos}", std::process::id())
+}
 /// `%Development:USE` is what the terminal needs after the login (measured on 2026.2): without it
 /// the session ends with `Access Denied`.
 const RESOURCES: &str = "%DB_USER:R,%Development:U";
+
+/// [`RESOURCES`], plus `%Development_Shell:U` where IRIS splits `%Development` (2026.3 does), since
+/// the terminal there checks that resource instead (#224). An instance without the split refuses a
+/// role naming it, so it gets [`RESOURCES`] unchanged.
+fn resources(container: &Container) -> String {
+    let split = container
+        .session(
+            "%SYS",
+            "Write \"EX=\",##class(Security.Resources).Exists(\"%Development_Shell\"),!",
+        )
+        .contains("EX=1");
+    if split {
+        format!("{RESOURCES},%Development_Shell:U")
+    } else {
+        RESOURCES.to_string()
+    }
+}
 
 fn conn() -> IrisConnection {
     IrisConnection::new(
@@ -40,7 +65,7 @@ fn target(container: &Container, login: Option<&str>) -> TerminalTarget {
 /// The guard on `container`, which must be running. `optional` containers (the AI Hub build) are
 /// measured when present and named in the output when not.
 async fn check_guard(container: &Container) -> String {
-    let acct = Account::create(container, USER, PW, RESOURCES);
+    let acct = Account::create(container, USER, &scratch_password(), &resources(container));
     let c = conn();
 
     // 1. Who runs, with which roles.
@@ -153,7 +178,7 @@ async fn the_login_guard_on_the_ai_hub_container_when_it_is_running() {
 async fn an_account_without_development_use_prints_the_marker_and_runs_nothing() {
     let container = Container::live();
     let user = "iadT141L02b";
-    let _acct = Account::create(&container, user, PW, "%DB_USER:RW");
+    let _acct = Account::create(&container, user, &scratch_password(), "%DB_USER:RW");
     container.session("USER", "Kill ^IadT141L02b");
     let err = conn()
         .execute_terminal(

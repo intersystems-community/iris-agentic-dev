@@ -841,8 +841,27 @@ The account needs `%Development:USE` on every path. Without it Atelier answers 4
 (`SERVICE_ACCOUNT_TERMINAL_DENIED`). When Atelier refuses the account, iad does **not** fall
 back to `docker exec`, which would run the code as `%All`.
 
-**A layout that works.** `%Development:USE` also opens the debugger and the rest of the Atelier
-API to the account. What stops it editing code is database permission, so lay the databases out
+**Where IRIS splits `%Development`.** Some IRIS versions deprecate `%Development` and split it into
+`%Development_IDE`, `%Development_CodeModify`, `%Development_Shell`, `%Development_Debug`,
+`%Development_Export` and `%Development_SQL`. IRIS 2026.3 does; 2026.2 and earlier do not, and neither do some builds
+after 2026.3. Go by the resources, not the version number: the instance has the
+split when `##class(Security.Resources).Exists("%Development_IDE")` in `%SYS` returns 1, or when the
+Management Portal lists `%Development_IDE` under System Administration > Security > Resources.
+`%Development:USE` alone opens none of iad's paths there. Grant, for each path the account uses:
+
+| Path                               | Resources                                                |
+| ---------------------------------- | -------------------------------------------------------- |
+| Atelier REST                       | `%Development_IDE:USE` and `%Development_CodeModify:USE` |
+| `docker exec`, NoPWS, SSH terminal | `%Development_Shell:USE`                                 |
+| WebSocket terminal                 | `%Development_IDE:USE` and `%Development_Debug:USE`      |
+
+Without `%Development_CodeModify`, IRIS does not save the class iad generates, so no code runs on
+the Atelier path. An instance without the split has none of these resources, and
+`Security.Roles.Create` refuses a role that names one (`ERROR #892`), so a role for each kind of
+instance is its own definition.
+
+**A layout that works.** `%Development:USE` (where it is split, `%Development_IDE` and
+`%Development_Debug`) also opens the debugger and the rest of the Atelier API to the account. What stops it editing code is database permission, so lay the databases out
 like this:
 
 1. Three databases: application code, application data and a scratch area.
@@ -850,8 +869,9 @@ like this:
    globals database is the application data. Map the application's packages and routines into
    it from the code database (`Config.MapPackages`, `Config.MapRoutines`).
 3. Give each database its own resource (`SYS.Database.ResourceName`; a new one is `%DB_%DEFAULT`).
-4. A role with `%Development:USE`, `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a
-   user with that role and password authentication.
+4. A role with `%Development:USE` (where it is split, the resources in the table above),
+   `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a user with that role and password
+   authentication.
 
 The compiler writes to the default routines database, so a namespace whose default is read-only
 cannot compile the class iad generates (`ERROR #302`), however `IrisDevTmp` is mapped. A class in

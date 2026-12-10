@@ -88,8 +88,8 @@ Also:
   `service_username` per server. `iris_execute`, `iris_query` writes, `iris_global` set/kill,
   `iris_execute_method`, `global_kill`, `iris_test`, `iris_coverage` run/start and the WebSocket terminal
   then run as that account on every path, or the call is refused; each response says who ran it in
-  `identity`. Without it they run as the connection account. The account still needs `%Development:USE`,
-  and database permission is what stops it editing code; see
+  `identity`. Without it they run as the connection account. The account still needs `%Development:USE`
+  (on an IRIS that splits it, as 2026.3 does, a narrower resource per path), and database permission is what stops it editing code; see
   [connecting.md](connecting.md#service-account-for-the-agents-code) for a layout that works. Read-mode
   `iris_query` can still call a stored procedure as the connection account.
 - **Use TLS.** Set the connection scheme to `https` and leave certificate validation on. `tls_verify = false`

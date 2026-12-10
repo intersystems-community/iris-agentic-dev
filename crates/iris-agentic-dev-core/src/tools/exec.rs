@@ -330,8 +330,9 @@ impl MarkerError {
                 .to_string(),
             Self::TerminalDenied => format!(
                 "The terminal logged in as {who} and then refused the session, so the code did not \
-                 run. The account needs %Development:USE (and read access to the namespace's \
-                 databases) to use the terminal."
+                 run. The account needs %Development:USE (where IRIS splits it, as 2026.3 \
+                 does, %Development_Shell:USE) and read access to the namespace's databases to use the \
+                 terminal."
             ),
             Self::Mismatch { ran_as } => format!(
                 "The terminal reports it ran as {ran_as}, not as {who}."
@@ -815,7 +816,8 @@ impl ExecContext {
             ERR_SERVICE_ACCOUNT_HTTP_DENIED,
             format!(
                 "The Atelier REST API refused {who} ({http_err}). To run code over HTTP the \
-                 account needs %Development:USE (the /api/atelier web application's resource) \
+                 account needs %Development:USE (where IRIS splits it, as 2026.3 does, %Development_IDE:USE, \
+                 the /api/atelier web application's resource, and %Development_CodeModify:USE) \
                  with password authentication on that application, read access to the \
                  namespace's databases, and write access to the database that holds the \
                  IrisDevTmp package; map IrisDevTmp to a scratch database so the application's \
