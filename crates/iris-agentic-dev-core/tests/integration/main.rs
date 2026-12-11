@@ -135,6 +135,7 @@ mod test_target_gates_141_live;
 mod test_telemetry_live;
 mod test_telemetry_sink_141_live;
 mod test_terminal_compat_096;
+mod test_terminal_utf8_222_live;
 mod test_throwaway_141_live;
 mod test_todo_example_live;
 mod test_tool_fixes_132_live;

@@ -7,8 +7,8 @@
 
 use iris_agentic_dev_core::iris::connection::{query_output_identified, IrisConnection};
 use iris_agentic_dev_core::tools::exec::{
-    build_login_guard, split_identity_marker, validate_service_username, MarkerError,
-    IDENTITY_PROBE_LINE,
+    build_login_guard, split_identity_marker, terminal_first_line, validate_service_username,
+    MarkerError, IDENTITY_PROBE_LINE, TERMINAL_UTF8_IO,
 };
 
 // ── U04: the guard line ───────────────────────────────────────────────────────
@@ -70,6 +70,25 @@ fn a_service_user_with_a_line_break_is_refused_before_it_can_become_a_stdin_line
 #[test]
 fn the_probe_line_for_a_call_with_no_service_account_names_the_user_too() {
     assert_eq!(IDENTITY_PROBE_LINE, "Write \"IAD-ID:\",$USERNAME,!");
+}
+
+/// #222: the first line sets the terminal's I/O table to UTF-8 ahead of the identity, on the same
+/// line, so a terminal that asks for a login still reads the same lines as name and password.
+#[test]
+fn the_first_line_sets_utf8_io_then_names_the_identity_on_one_line() {
+    assert_eq!(
+        TERMINAL_UTF8_IO,
+        "Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\")"
+    );
+    let cases = [
+        (None, IDENTITY_PROBE_LINE.to_string()),
+        (Some("iadsvc"), build_login_guard("iadsvc")),
+    ];
+    for (login, identity) in cases {
+        let line = terminal_first_line(login);
+        assert_eq!(line, format!("{TERMINAL_UTF8_IO} {identity}"), "{login:?}");
+        assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
+    }
 }
 
 // ── U05: reading the marker ───────────────────────────────────────────────────
