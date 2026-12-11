@@ -262,7 +262,7 @@ jobs:
       # Created as a draft, published once every asset is uploaded. Immutable releases forbid
       # adding assets to a published release, and action-gh-release creates the release before it
       # uploads; a draft is the one state where both work.
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
           files: |
