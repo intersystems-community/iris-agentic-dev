@@ -1,0 +1,10 @@
+name: iris-agentic-dev CodeQL config
+
+# Test code is not shipped: it holds fixture passwords, prints what it checks and builds
+# throwaway clients on purpose. Its alerts drowned the ones in shipped code (293 of the 294
+# hard-coded-credential alerts on 2026-12-11 were in tests), so CodeQL scans shipped code only.
+# `#[cfg(test)]` modules inside `src/` are still scanned; their alerts are dismissed as test code.
+paths-ignore:
+  - crates/*/tests
+  - tests
+  - vscode-iris-agentic-dev/test

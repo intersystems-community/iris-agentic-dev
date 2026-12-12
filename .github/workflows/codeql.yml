@@ -36,6 +36,8 @@ jobs:
           build-mode: none
           # security-extended adds the lower-precision security queries to the default set.
           queries: security-extended
+          # Test code is not scanned (the config file says why).
+          config-file: ./.github/codeql/codeql-config.yml
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}

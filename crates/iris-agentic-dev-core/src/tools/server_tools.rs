@@ -45,7 +45,8 @@ pub struct AddServerParams {
     /// `iris_query` writes, `iris_global` set/kill, `iris_execute_method`, `global_kill`,
     /// `iris_test`, `iris_coverage` run/start and the WebSocket terminal). A server without one is
     /// refused those tools while `IRIS_SERVICE_USERNAME` is set. The account needs
-    /// `%Development:USE`; see docs/connecting.md.
+    /// `%Development:USE`, or on an IRIS that splits it (2026.3 does) a resource per path; see
+    /// docs/connecting.md.
     #[serde(default)]
     pub service_username: Option<String>,
     /// The service account's password — stored in the OS keychain, never written to disk unless
