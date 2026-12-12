@@ -23,8 +23,8 @@ vulnerability, follow [SECURITY.md](SECURITY.md) instead.
   tools a GUI like Studio's mapping editor could be built on.
   ([vscode-objectscript#1701](https://github.com/intersystems-community/vscode-objectscript/issues/1701))
 - **Bugs:** `iris_doc mode=list` fails for MAC, INT and INC (#140); the first message to the agent
-  points at the wrong place for skill descriptions (#167); a CHANGELOG.md at the repository root
-  (#136).
+  points at the wrong place for skill descriptions (#167); a changelog for the VS Code
+  extension, so its Marketplace page shows what each update changes (#136).
 - **Wallet facts in the `iris-ai-hub` skill:** the rule for collection names and the `secret://`
   syntax a ConfigStore entry uses to name a wallet secret.
 - **CodeQL stops scanning test code.** The alerts it raised there are dismissed with that reason,
