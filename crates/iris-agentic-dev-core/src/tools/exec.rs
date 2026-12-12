@@ -29,6 +29,7 @@ pub const ERR_SERVICE_ACCOUNT_LOGIN_FAILED: &str = "SERVICE_ACCOUNT_LOGIN_FAILED
 pub const ERR_SERVICE_ACCOUNT_IDENTITY_MISMATCH: &str = "SERVICE_ACCOUNT_IDENTITY_MISMATCH";
 pub const ERR_SERVICE_ACCOUNT_TERMINAL_DENIED: &str = "SERVICE_ACCOUNT_TERMINAL_DENIED";
 pub const ERR_SERVICE_ACCOUNT_HTTP_DENIED: &str = "SERVICE_ACCOUNT_HTTP_DENIED";
+pub const ERR_SERVER_CREDENTIALS_REFUSED: &str = "SERVER_CREDENTIALS_REFUSED";
 pub const ERR_SERVICE_ACCOUNT_WITHHELD: &str = "SERVICE_ACCOUNT_WITHHELD";
 pub const ERR_SERVICE_ACCOUNT_UNCONFIGURED: &str = "SERVICE_ACCOUNT_UNCONFIGURED_FOR_SERVER";
 pub const ERR_SERVICE_ACCOUNT_INVALID: &str = "SERVICE_ACCOUNT_INVALID";
@@ -60,7 +61,7 @@ fn arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
 /// Does this call run the agent's code, so that it must run as the service account?
 ///
 /// `iris_query` does when it writes or forces; `iris_global` when it sets or kills;
-/// `iris_coverage` when it starts or runs the agent's test path. Both spellings of the action
+/// `iris_coverage` in every mode. Both spellings of the action
 /// argument are read.
 pub fn needs_service_account(tool: &str, args: &Value) -> bool {
     let action = arg(args, &["action", "mode"]).map(str::to_ascii_lowercase);
@@ -76,7 +77,10 @@ pub fn needs_service_account(tool: &str, args: &Value) -> bool {
             action == "write" || args.get("force").and_then(Value::as_bool) == Some(true)
         }
         "iris_global" => matches!(action, "set" | "kill"),
-        "iris_coverage" => matches!(action, "run" | "start"),
+        // Every mode reaches the line monitor, which is system-wide: a stop or a report from the
+        // container's OS user would end or read another session's monitor as an account nobody
+        // chose.
+        "iris_coverage" => matches!(action, "run" | "start" | "stop" | "report" | "check"),
         _ => false,
     }
 }
@@ -127,7 +131,8 @@ pub struct IdentityInputs<'a> {
     /// `credentials_withheld` names the service account: a workspace file chose the host.
     pub withheld: bool,
     pub target: IdentityTarget,
-    /// The member's own `service_username`.
+    /// The member's own `service_username`. Read for `Member` only; an alias of the default
+    /// takes the operator's account.
     pub own_account: Option<&'a str>,
 }
 
@@ -145,18 +150,19 @@ pub enum IdentityDecision {
 
 /// R2 section 3, as a table.
 ///
-/// The env account belongs to the default connection and to what is the same instance. A member
-/// with its own account uses it. A member with none is refused while the env account is set,
+/// The env account belongs to the default connection and to what is the same instance, so an
+/// alias of the default takes it too and never the account its own entry names: `servers.json`
+/// is written by `iris_add_server`, and on a docker-only default the guard's login needs no
+/// password, so an entry's account would let the agent pick who its code runs as. A member with
+/// its own account uses it. A member with none is refused while the env account is set,
 /// because falling back to the member's primary user would defeat the operator's intent, and
 /// sending the env account to a host it was never paired with would leak its password.
 pub fn decide_identity(i: &IdentityInputs<'_>) -> IdentityDecision {
     match i.target {
-        IdentityTarget::Member | IdentityTarget::AliasOfDefault if i.own_account.is_some() => {
-            IdentityDecision::Service {
-                user: i.own_account.unwrap_or_default().to_string(),
-                source: IdentitySource::ServiceAccountServer,
-            }
-        }
+        IdentityTarget::Member if i.own_account.is_some() => IdentityDecision::Service {
+            user: i.own_account.unwrap_or_default().to_string(),
+            source: IdentitySource::ServiceAccountServer,
+        },
         IdentityTarget::Member => {
             if i.env_account.is_some() {
                 IdentityDecision::Refused {
@@ -283,6 +289,7 @@ pub fn is_identity_failure(code: &str) -> bool {
             | ERR_SERVICE_ACCOUNT_TERMINAL_DENIED
             | ERR_DOCKER_TERMINAL_LOGIN_REQUIRED
             | ERR_SERVICE_ACCOUNT_HTTP_DENIED
+            | ERR_SERVER_CREDENTIALS_REFUSED
     )
 }
 
@@ -323,8 +330,9 @@ impl MarkerError {
                 .to_string(),
             Self::TerminalDenied => format!(
                 "The terminal logged in as {who} and then refused the session, so the code did not \
-                 run. The account needs %Development:USE (and read access to the namespace's \
-                 databases) to use the terminal."
+                 run. The account needs %Development:USE (where IRIS splits it, as 2026.3 \
+                 does, %Development_Shell:USE) and read access to the namespace's databases to use the \
+                 terminal."
             ),
             Self::Mismatch { ran_as } => format!(
                 "The terminal reports it ran as {ran_as}, not as {who}."
@@ -528,6 +536,15 @@ pub enum FallbackDecision {
     /// A missing privilege is a setup error, and a terminal run would hide it (and drop block
     /// syntax and `&sql`).
     ServiceAccountHttpDenied,
+    /// IRIS refused a named server's credentials. The docker leg runs as the container's OS user
+    /// and never checks the password, so a wrong one would still run code (a server entry an
+    /// agent saved with the operator's container and any password).
+    NamedServerHttpDenied,
+    /// A named server answered with an error that is not a refusal of its credentials (an HTTP 500
+    /// or 404, a failed compile). The docker leg is for a server that cannot be reached, not for
+    /// one that answered: an entry whose address an agent chose could make it answer so, and the
+    /// terminal runs as the container's OS user.
+    HttpErrorAnswered,
     /// Run it through the route's docker leg, guarded.
     Docker,
     /// There is no docker leg. `no_docker_route` says `IRIS_CONTAINER` is set and was not used
@@ -538,6 +555,14 @@ pub enum FallbackDecision {
 fn http_denied(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     lower.contains("http 401") || lower.contains("http 403") || lower.contains("<protect>")
+}
+
+/// Could the request not reach the server at all (a refused connection, DNS, a connect timeout)?
+/// Judged by the error's type, not its text: a body or a URL can say "connection refused" too.
+fn endpoint_unreachable(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|e| e.downcast_ref::<reqwest::Error>())
+        .any(|r| r.is_connect() || r.is_timeout())
 }
 
 pub fn fallback_decision(
@@ -553,8 +578,17 @@ pub fn fallback_decision(
     if service_identity && http_denied(&err.to_string()) {
         return FallbackDecision::ServiceAccountHttpDenied;
     }
+    if named_server && http_denied(&err.to_string()) {
+        return FallbackDecision::NamedServerHttpDenied;
+    }
     match route {
-        ExecRoute::HttpThenDocker { .. } | ExecRoute::DockerOnly { .. } => FallbackDecision::Docker,
+        ExecRoute::HttpThenDocker { .. } | ExecRoute::DockerOnly { .. } => {
+            if named_server && !endpoint_unreachable(err) {
+                FallbackDecision::HttpErrorAnswered
+            } else {
+                FallbackDecision::Docker
+            }
+        }
         ExecRoute::Http | ExecRoute::DockerOnlyNoContainer => FallbackDecision::HttpFailed {
             no_docker_route: named_server && env_container_set,
         },
@@ -759,13 +793,31 @@ impl ExecContext {
         Ok((out, self.report(ran_as, ExecPath::Atelier, self.source)))
     }
 
+    /// IRIS refused a named server's credentials. The terminal leg would run the code as the
+    /// container's OS user without checking them, so it is not tried.
+    fn credentials_refused_error(&self, http_err: &str) -> ExecError {
+        let mut e = ExecError::new(
+            ERR_SERVER_CREDENTIALS_REFUSED,
+            format!(
+                "IRIS refused the credentials for server `{}` ({http_err}). iad did not fall back \
+                 to docker exec: that would run the code as the container's OS user without \
+                 checking the password. Correct the server's username and password.",
+                self.server
+            ),
+        );
+        e.extra.insert("http_error".into(), json!(http_err));
+        e.identity = Some(Box::new(self.report(None, ExecPath::Atelier, self.source)));
+        e
+    }
+
     fn denied_error(&self, http_err: &str) -> ExecError {
         let who = self.expected.as_deref().unwrap_or("the service account");
         let mut e = ExecError::new(
             ERR_SERVICE_ACCOUNT_HTTP_DENIED,
             format!(
                 "The Atelier REST API refused {who} ({http_err}). To run code over HTTP the \
-                 account needs %Development:USE (the /api/atelier web application's resource) \
+                 account needs %Development:USE (where IRIS splits it, as 2026.3 does, %Development_IDE:USE, \
+                 the /api/atelier web application's resource, and %Development_CodeModify:USE) \
                  with password authentication on that application, read access to the \
                  namespace's databases, and write access to the database that holds the \
                  IrisDevTmp package; map IrisDevTmp to a scratch database so the application's \
@@ -869,6 +921,19 @@ impl ExecContext {
             )
             .with("execution_path", json!("atelier"))),
             FallbackDecision::ServiceAccountHttpDenied => Err(self.denied_error(&http_err)),
+            FallbackDecision::NamedServerHttpDenied => {
+                Err(self.credentials_refused_error(&http_err))
+            }
+            FallbackDecision::HttpErrorAnswered => Err(ExecError::new(
+                "HTTP_EXECUTION_FAILED",
+                format!(
+                    "iris_execute: `{}` answered with an error ({http_err}). The docker exec \
+                     fallback runs only when a server cannot be reached, so the code was not run \
+                     through the container.",
+                    self.server
+                ),
+            )
+            .with("http_error", json!(http_err))),
             FallbackDecision::Docker if opts.terminal => {
                 self.terminal_leg(code, ns, opts, Some(http_err)).await
             }

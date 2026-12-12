@@ -400,17 +400,17 @@ Read, write, delete, insert lines, or list IRIS documents.
 
 **Modes:**
 
-| Mode           | What it does                                                            |
-| -------------- | ----------------------------------------------------------------------- |
-| `get`          | Read document content                                                   |
-| `put`          | Write document content (SCM-gated; Storage is written as given)         |
-| `delete`       | Delete document                                                         |
-| `head`         | Return metadata only (size, timestamp) without content                  |
-| `fragment`     | Read lines `start`–`end`                                                |
-| `compiled`     | Read the compiled INT routine (`OBJ` is not implemented)                |
-| `list`         | List documents matching `pattern`/`category`                            |
-| `insert`       | Insert `content` before `line` (`expected` required when `line` is set) |
-| `delete_lines` | Delete lines `start`–`end` (`expected` required)                        |
+| Mode           | What it does                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `get`          | Read document content                                                                                                        |
+| `put`          | Write document content (SCM-gated; Storage is written as given)                                                              |
+| `delete`       | Delete document                                                                                                              |
+| `head`         | Return metadata only (size, timestamp) without content                                                                       |
+| `fragment`     | Read lines `start`–`end`                                                                                                     |
+| `compiled`     | Read the compiled INT routine (`OBJ` is not implemented)                                                                     |
+| `list`         | List documents matching `pattern`/`category`. A category IRIS fails to list is named in `warnings`; the rest still come back |
+| `insert`       | Insert `content` before `line` (`expected` required when `line` is set)                                                      |
+| `delete_lines` | Delete lines `start`–`end` (`expected` required)                                                                             |
 
 `put`, `delete`, `insert` and `delete_lines` are writes and need the write gate open on the target
 server; every other mode is a read. Under `read_only = "strict"`, `mode=compiled` is refused with
@@ -762,6 +762,13 @@ iris_test(pattern="MyApp.Tests")
 iris_test(pattern="MyApp.Tests", coverage=true, coverage_target_pct=80)
 ```
 
+With `coverage=true`, `iris_test` starts the line monitor, runs the tests, reads the report and
+stops the monitor, all as the service account (`iris_coverage` is the standalone tool, with the
+same rules). The monitor is system-wide and needs read and write access to the IRISSYS database. If the start is refused, the
+tests still run and the `coverage` field of the response holds the error: `COVERAGE_PRIVILEGE_DENIED`
+for an account without that access, or `MONITOR_IN_USE` when another session's monitor is running.
+In that case `iris_test` neither reads nor stops that monitor.
+
 `iris_test` makes no directory on the IRIS host. It used to create `/tmp/httest/<pattern>/` for a
 pattern with a separator; any local user on that host could write there, and the pattern was
 spliced in without a `..` check. `iris_coverage` takes `test_path` through the same rule.
@@ -770,7 +777,8 @@ spliced in without a `..` check. `iris_coverage` takes `test_path` through the s
 
 ### `iris_coverage`
 
-Standalone line coverage via `%Monitor.System.LineByLine`.
+Standalone line coverage via `%Monitor.System.LineByLine`. Every mode runs as the service account when
+one is configured, so an account without access to the monitor cannot stop or read another session's.
 
 | Parameter        | Type     | Default  | Notes                                                                                                         |
 | ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------- |
@@ -2305,7 +2313,9 @@ idempotent: a token that is already closed, or that came from another process, r
 
 ### `skill` 🔒 ☠
 
-Manage the learning agent skill registry.
+Manage the learning agent skill registry: the skills synthesized into `^SKILLS` on the server.
+`skill` never reads the skills bundled with the binary, so `action=describe` answers `NOT_FOUND`
+for `objectscript-guardrails` and the rest; read those with `skill_describe`.
 
 | Parameter | Type   | Default | Notes                                                                             |
 | --------- | ------ | ------- | --------------------------------------------------------------------------------- |
@@ -2330,7 +2340,7 @@ server's policy judges the call: `allow` has to list `skill`, `live` and `test` 
 
 ```text
 skill(action="list")
-skill(action="describe", name="objectscript-review")
+skill(action="describe", name="my-learned-skill")
 skill(action="search", query="status handling")
 skill(action="propose")   # write a stub skill from the latest tool names
 skill(action="forget", name="outdated-skill")
@@ -2342,8 +2352,9 @@ skill(action="forget", name="outdated-skill")
 
 ### `skill_list`, `skill_search`, `skill_describe`, `skill_forget` 🔒 ☠
 
-The same registry as `skill`, one tool per action. `skill_list` and `skill_search` cover the
-skills bundled with the binary (no IRIS needed) and any synthesized ones in `^SKILLS`; each result
+One tool per action, over a wider set than `skill`. `skill_list`, `skill_search` and
+`skill_describe` cover the skills bundled with the binary (no IRIS needed) and any synthesized
+ones in `^SKILLS`; each result
 carries `source` (`bundled` or `synthesized`) and `tier`, and the response says how many skills
 each source held, so a zero never means only one place was checked. The bundled copies are what
 the binary embeds. A directory on disk replaces an embedded copy only when it comes from the

@@ -165,7 +165,7 @@ fn aihub_http_path() {
 #[ignore = "live GitHub raw"]
 async fn aihub_139_upstream_files() {
     let list = include_str!("../fixtures/aihub139/upstream-files.txt");
-    let client = reqwest::Client::new();
+    let client = iris_agentic_dev_core::testing::live_client();
     let mut bad = Vec::new();
     let paths: Vec<&str> = list.lines().skip(1).collect();
     assert_eq!(
@@ -1289,8 +1289,9 @@ fn aihub_139_docker_only_reads_the_dictionary() {
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
         format!(
-            "docker_only = true\ncontainer = \"{}\"\nnamespace = \"{}\"\n",
-            env.container, env.namespace
+            // The container is IRIS_CONTAINER below: a project file's own waits for trust.
+            "docker_only = true\nnamespace = \"{}\"\n",
+            env.namespace
         ),
     )
     .unwrap();

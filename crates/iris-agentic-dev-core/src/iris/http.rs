@@ -176,6 +176,15 @@ pub fn client_with_store(
     Ok(b.build()?)
 }
 
+/// A live test's own client for IRIS, holding the cookie store the test gives it
+/// (`testing::iris_client`), so each write it sends rides one CSP session.
+#[cfg(feature = "testing")]
+pub fn test_client<C: reqwest::cookie::CookieStore + 'static>(
+    store: Arc<C>,
+) -> anyhow::Result<reqwest::Client> {
+    Ok(base_builder(true).cookie_provider(store).build()?)
+}
+
 /// `b` with `store` as its CSP cookie jar. Test builds wrap the jar so the request is still seen.
 fn jar(b: reqwest::ClientBuilder, store: Arc<CspSessionStore>) -> reqwest::ClientBuilder {
     #[cfg(feature = "testing")]
@@ -301,15 +310,19 @@ pub fn external_client() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
+/// How many different passwords one account's call clients are kept for in a process.
+const MAX_PASSWORDS_PER_ACCOUNT: usize = 8;
+
 /// The tool-call client for the account `username` on the server at `base_url`, whose certificate
-/// setting is `tls`, for callers that need a borrow (`IrisTools::http_client`). One is built per
-/// (answer, server, account) the first time it is asked for and kept for the life of the process:
-/// the set is bounded by the servers and accounts the operator configured, and each holds that
-/// account's own CSP cookie store (171 S7).
+/// setting is `tls`, signing in with `password`, for callers that need a borrow
+/// (`IrisTools::http_client`). One is built per (answer, server, account, password) the first time
+/// it is asked for and kept for the life of the process: the set is bounded by the server entries
+/// in the pool, and each holds that credential's own CSP cookie store (171 S7).
 pub fn call_client_ref(
     tls: &TlsSetting,
     base_url: &str,
     username: &str,
+    password: &str,
 ) -> anyhow::Result<&'static reqwest::Client> {
     static CLIENTS: OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, &'static reqwest::Client>>,
@@ -321,16 +334,32 @@ pub fn call_client_ref(
     let key = format!(
         "{}|{}",
         tls.verify,
-        super::csp_session::primary_identity_key(base_url, username)
+        super::csp_session::primary_identity_key(base_url, username, password)
     );
     let mut clients = CLIENTS.get_or_init(Default::default).lock().unwrap();
     if let Some(c) = clients.get(&key) {
         return Ok(c);
     }
+    // A client is never freed, and each password an account is asked for gets one. Bound them, or
+    // a loop of `iris_add_server` and `iris_reload_pool` with new passwords grows without limit.
+    let account = key
+        .rsplit_once('|')
+        .map_or(key.as_str(), |(account, _)| account);
+    let held = clients
+        .keys()
+        .filter(|k| k.rsplit_once('|').is_some_and(|(a, _)| a == account))
+        .count();
+    if held >= MAX_PASSWORDS_PER_ACCOUNT {
+        anyhow::bail!(
+            "TOO_MANY_CREDENTIALS: {username} at {base_url} has been tried with \
+             {MAX_PASSWORDS_PER_ACCOUNT} different passwords in this process. Restart \
+             iris-agentic-dev to try another."
+        );
+    }
     let client = client_with_store(
         tls,
         ClientKind::Call,
-        super::csp_session::store_for_primary(base_url, username),
+        super::csp_session::store_for_primary(base_url, username, password),
     )?;
     let client: &'static reqwest::Client = Box::leak(Box::new(client));
     clients.insert(key, client);

@@ -37,7 +37,7 @@ fn docker_exec(code: &str) -> Option<serde_json::Value> {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join(".iris-agentic-dev.toml"),
-        format!("docker_only = true\ncontainer = \"{container}\"\nnamespace = \"USER\"\n"),
+        "docker_only = true\nnamespace = \"USER\"\n", // the container is IRIS_CONTAINER: a project file's own waits for trust,
     )
     .unwrap();
     let mut cmd = iris_agentic_dev_core::testing::clean_mcp_command(&bin);

@@ -76,6 +76,16 @@ source declared it. Two endpoints name the same server when they agree on all fo
 without case and every loopback name counting as one. Keychain items and Server Manager secrets are
 keyed by it. It is where a server is, not the server: use _server_ for the thing itself.
 
+**Launch endpoint**:
+The endpoint `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name. The one address
+a project file can reach with the operator's environment credentials without the operator's approval.
+_Avoid_: env server, IRIS_HOST server
+
+**Withheld credential**:
+An environment credential iad did not send to an endpoint a file named, because the endpoint is
+neither the launch endpoint nor a loopback address of a file the operator wrote or trusted. It is a
+set-aside item that says how to lift it.
+
 **Default server**:
 The server a call runs on when it names none.
 _Avoid_: active connection, primary server

@@ -129,8 +129,10 @@ dataPolicy = "allow"
 fn the_docker_path_sends_the_login_guard_first_and_no_password() {
     let rig = Rig::new();
     rig.operator(OPEN_GATES);
-    rig.project(DOCKER_ONLY);
+    // A project file's own container waits for trust, so the operator names it (test_project_container_172).
+    rig.project("docker_only = true\n");
     let mut s = rig.session(&[
+        ("IRIS_CONTAINER", "c141"),
         ("IRIS_SERVICE_USERNAME", "svc"),
         ("IRIS_SERVICE_PASSWORD", "Pw141"),
     ]);
@@ -159,7 +161,7 @@ fn the_docker_path_sends_the_login_guard_first_and_no_password() {
     );
     assert!(
         rig.log("docker.argv").contains("c141"),
-        "the container is the toml's: {}",
+        "the container is the operator's: {}",
         rig.log("docker.argv")
     );
     assert_eq!(b["identity"]["source"], json!("service_account_env"), "{b}");

@@ -313,21 +313,21 @@ mod workspace_config_loading {
     #[test]
     fn load_workspace_config_legacy_iris_dev_toml() {
         let dir = tempfile::TempDir::new().unwrap();
-        write_file(&dir, ".iris-dev.toml", "container = \"legacy-iris\"\n");
+        write_file(&dir, ".iris-dev.toml", "namespace = \"legacy-iris\"\n");
         // No .iris-agentic-dev.toml — should fall back to legacy
         let cfg = load_workspace_config(Some(dir.path().to_str().unwrap()));
         assert!(cfg.is_some(), "must load from legacy .iris-dev.toml");
         let cfg = cfg.unwrap();
-        assert_eq!(cfg.container.as_deref(), Some("legacy-iris"));
+        assert_eq!(cfg.namespace.as_deref(), Some("legacy-iris"));
     }
 
     #[test]
     fn load_workspace_config_prefers_new_over_legacy() {
         let dir = tempfile::TempDir::new().unwrap();
-        write_file(&dir, ".iris-agentic-dev.toml", "container = \"new-iris\"\n");
-        write_file(&dir, ".iris-dev.toml", "container = \"legacy-iris\"\n");
+        write_file(&dir, ".iris-agentic-dev.toml", "namespace = \"new-iris\"\n");
+        write_file(&dir, ".iris-dev.toml", "namespace = \"legacy-iris\"\n");
         let cfg = load_workspace_config(Some(dir.path().to_str().unwrap())).unwrap();
-        assert_eq!(cfg.container.as_deref(), Some("new-iris"));
+        assert_eq!(cfg.namespace.as_deref(), Some("new-iris"));
     }
 
     #[test]

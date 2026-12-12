@@ -50,7 +50,20 @@ pub fn rig_launched(
     members: &[(&str, &str)],
     launch_strict: bool,
 ) -> Rig {
-    rig_built(toml, toolset, members, launch_strict, true)
+    rig_built(toml, None, toolset, members, launch_strict, true)
+}
+
+/// [`rig_with`], with `project` as the project's own `.iris-agentic-dev.toml`, which the
+/// operator file trusts as it stands.
+pub fn rig_with_trusted_project(operator: &str, project: &str, members: &[(&str, &str)]) -> Rig {
+    rig_built(
+        operator,
+        Some(project),
+        Toolset::Merged,
+        members,
+        false,
+        true,
+    )
 }
 
 /// [`rig_launched`] with the skill and knowledge-base tools registered (`--no-skills` off).
@@ -60,11 +73,12 @@ pub fn rig_with_skills(
     members: &[(&str, &str)],
     launch_strict: bool,
 ) -> Rig {
-    rig_built(toml, toolset, members, launch_strict, false)
+    rig_built(toml, None, toolset, members, launch_strict, false)
 }
 
 fn rig_built(
     toml: &str,
+    project: Option<&str>,
     toolset: Toolset,
     members: &[(&str, &str)],
     launch_strict: bool,
@@ -75,7 +89,19 @@ fn rig_built(
     let cwd = dir.path().join("proj");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::write(home.join(CONFIG_FILE_NAME), toml).unwrap();
+    let mut operator = toml.to_string();
+    if let Some(project) = project {
+        std::fs::create_dir_all(cwd.join(".git")).unwrap();
+        let ws = cwd.join(CONFIG_FILE_NAME);
+        std::fs::write(&ws, project).unwrap();
+        let table: toml::Table = project.parse().unwrap();
+        operator.push_str(&format!(
+            "\n[[trust]]\npath = {:?}\nformat = 1\nsettings = {:?}\n",
+            std::fs::canonicalize(&ws).unwrap().to_string_lossy(),
+            iris_agentic_dev_core::iris::config_sources::loosening_settings(&table)
+        ));
+    }
+    std::fs::write(home.join(CONFIG_FILE_NAME), operator).unwrap();
     let inputs = LoadInputs {
         cwd: std::fs::canonicalize(&cwd).unwrap(),
         home: Some(std::fs::canonicalize(&home).unwrap()),

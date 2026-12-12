@@ -52,18 +52,19 @@ fn listener(opens_session: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
     (port, heads)
 }
 
-/// Open a session for `user` on `base_url`, as an earlier tool call would have.
-fn seed_session(base_url: &str, user: &str) {
+/// Open a session for `user` signing in with `password` on `base_url`, as an earlier tool call
+/// would have.
+fn seed_session(base_url: &str, user: &str, password: &str) {
     let url = reqwest::Url::parse(&format!("{base_url}/api/atelier/")).unwrap();
     let header = HeaderValue::from_static(COOKIE);
-    store_for_primary(base_url, user).set_cookies(&mut std::iter::once(&header), &url);
+    store_for_primary(base_url, user, password).set_cookies(&mut std::iter::once(&header), &url);
 }
 
 #[tokio::test]
 async fn a_credential_probe_is_not_answered_from_the_accounts_session() {
     let (port, heads) = listener(false);
     let base = format!("http://127.0.0.1:{port}");
-    seed_session(&base, "probeuser");
+    seed_session(&base, "probeuser", "the-right-password");
     let r = probe_base_url(
         &base,
         &TlsSetting::default(),
@@ -100,7 +101,7 @@ async fn a_probe_ends_the_session_it_opened() {
 async fn the_connection_probe_is_not_answered_from_the_accounts_session() {
     let (port, _) = listener(false);
     let base = format!("http://127.0.0.1:{port}");
-    seed_session(&base, "connuser");
+    seed_session(&base, "connuser", "right-pw");
     let mut conn = IrisConnection::new(
         &base,
         "USER",
@@ -126,7 +127,7 @@ async fn the_connection_probe_hands_its_session_to_an_account_that_has_none() {
     let mut conn = IrisConnection::new(&base, "USER", "handuser", "pw", DiscoverySource::EnvVar);
     conn.probe().await;
     assert!(conn.version.is_some(), "the probe was not answered");
-    let urls = store_for_primary(&base, "handuser").logout_urls();
+    let urls = store_for_primary(&base, "handuser", "pw").logout_urls();
     assert_eq!(
         urls.len(),
         1,
@@ -144,11 +145,14 @@ async fn the_connection_probe_hands_its_session_to_an_account_that_has_none() {
 async fn the_connection_probe_does_not_replace_the_accounts_session() {
     let (port, heads) = listener(true);
     let base = format!("http://127.0.0.1:{port}");
-    seed_session(&base, "keepuser");
-    let before = store_for_primary(&base, "keepuser").logout_urls();
+    seed_session(&base, "keepuser", "pw");
+    let before = store_for_primary(&base, "keepuser", "pw").logout_urls();
     let mut conn = IrisConnection::new(&base, "USER", "keepuser", "pw", DiscoverySource::EnvVar);
     conn.probe().await;
-    assert_eq!(store_for_primary(&base, "keepuser").logout_urls(), before);
+    assert_eq!(
+        store_for_primary(&base, "keepuser", "pw").logout_urls(),
+        before
+    );
     let heads = heads.lock().unwrap();
     // The probe's own session was ended, and the request that ended it carried the probe's cookie
     // (the seeded one has the same name, so only the count of logouts is checked).

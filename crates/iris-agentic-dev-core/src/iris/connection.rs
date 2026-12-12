@@ -312,6 +312,9 @@ pub struct MemberExec {
     pub container: Option<String>,
     /// Require a known SSH host key (`StrictHostKeyChecking=yes`) instead of accepting a new one.
     pub ssh_strict: bool,
+    /// Set on the connection a call that names a pool member runs against: it reads no
+    /// `IRIS_CONTAINER` (see [`IrisConnection::default_container`]).
+    pub named_member: bool,
     /// Set on a service account's connection: the user every generated class must report running
     /// as (`$USERNAME`). A different answer is an error, whichever tool made the call.
     pub expect_user: Option<String>,
@@ -384,8 +387,17 @@ impl IrisConnection {
     /// The container this connection's docker leg runs in: the one a configuration file named for
     /// it (`member.container`), else `IRIS_CONTAINER`. A file's container is data on the
     /// connection, and outranks the launch environment as the rest of the file's connection does.
+    ///
+    /// A named pool member never inherits `IRIS_CONTAINER` (FR-009): code that ran in the
+    /// operator's container as its OS user, for a server that has none of its own, is the one thing
+    /// the account's gates cannot see.
     pub fn default_container(&self) -> Option<String> {
-        non_blank(self.member.container.clone()).or_else(container_from_env)
+        let own = non_blank(self.member.container.clone());
+        if self.member.named_member {
+            own
+        } else {
+            own.or_else(container_from_env)
+        }
     }
 }
 
@@ -715,7 +727,7 @@ impl IrisConnection {
         super::http::client_with_store(
             &self.tls,
             kind,
-            super::csp_session::store_for_primary(&self.base_url, &self.username),
+            super::csp_session::store_for_primary(&self.base_url, &self.username, &self.password),
         )
     }
 
@@ -800,7 +812,11 @@ impl IrisConnection {
         session
             .finish(
                 &self.tls,
-                &super::csp_session::store_for_primary(&self.base_url, &self.username),
+                &super::csp_session::store_for_primary(
+                    &self.base_url,
+                    &self.username,
+                    &self.password,
+                ),
                 signed_in,
             )
             .await;
@@ -1028,6 +1044,12 @@ impl IrisConnection {
         if !put_resp.status().is_success() {
             scratch.disarm();
             anyhow::bail!("PUT doc failed: HTTP {}", put_resp.status());
+        }
+        // A 200 can still carry the error, in `status.errors` or (2026.2) only in `result.status`,
+        // and the class may be stored all the same, so the guard stays armed to delete it.
+        let put_body: serde_json::Value = crate::iris::http::json_or_default(put_resp).await;
+        if let Some(err) = check_atelier_put_errors(&put_body) {
+            anyhow::bail!("PUT doc failed: {err}");
         }
 
         // 2. Compile
@@ -1272,6 +1294,52 @@ impl IrisConnection {
         false
     }
 
+    /// The account the terminal drops to before it runs code: the service account this connection
+    /// is paired with, else `None` (the container's OS user). A named pool member uses its own
+    /// `service_username`; the default connection uses `IRIS_SERVICE_USERNAME`; a service
+    /// account's connection names itself. Without it, every terminal call that iad makes for
+    /// itself (the docker-only compile, stored-source reads, `skill_forget`) would run as the
+    /// container's OS user in the container the approval names.
+    pub fn terminal_login(&self) -> Option<String> {
+        let own = if self.member.named_member {
+            non_blank(self.member.service_username.clone())
+        } else {
+            non_blank(std::env::var("IRIS_SERVICE_USERNAME").ok())
+        };
+        non_blank(self.member.expect_user.clone()).or(own)
+    }
+
+    /// The terminal target for iad's own code on this connection, `ssh_host` or not.
+    pub fn own_terminal_target(&self, ssh_host: Option<&str>) -> anyhow::Result<TerminalTarget> {
+        let container = self
+            .default_container()
+            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
+        let login = self.terminal_login();
+        // Agent code on a member with no account is refused while the operator has set one
+        // (`decide_identity`); iad's own calls follow it, or they would run as the container's OS
+        // user in a container the operator opened for a named account.
+        if login.is_none()
+            && self.member.named_member
+            && non_blank(std::env::var("IRIS_SERVICE_USERNAME").ok()).is_some()
+        {
+            anyhow::bail!(
+                "{}: this server names a container but no service account, and \
+                 IRIS_SERVICE_USERNAME is set, so iad will not run its own terminal calls on it \
+                 as the container's OS user. Give the server a service_username.",
+                crate::tools::exec::ERR_SERVICE_ACCOUNT_UNCONFIGURED
+            );
+        }
+        if let Some(user) = &login {
+            crate::tools::exec::validate_service_username(user).map_err(|e| anyhow::anyhow!(e))?;
+        }
+        Ok(TerminalTarget {
+            container,
+            ssh_host: ssh_host.map(str::to_string),
+            login,
+            ssh_strict: self.member.ssh_strict,
+        })
+    }
+
     /// Execute ObjectScript code via docker exec (iris session stdin).
     ///
     /// LIMITATION: IRIS terminal sessions wrap stdin at ~80 columns when code is
@@ -1280,19 +1348,11 @@ impl IrisConnection {
     /// user code into a temp class with no line-length restriction.
     ///
     /// This method is preserved for environments without Atelier REST access, and for code iad
-    /// wrote itself: it runs as the container's OS user in `IRIS_CONTAINER`, read fresh on each
-    /// call. Code the agent wrote goes through `tools::exec`, which names the container and the
-    /// identity.
+    /// wrote itself. It drops to the connection's service account when it has one
+    /// ([`Self::terminal_login`]) and otherwise runs as the container's OS user. Code the agent
+    /// wrote goes through `tools::exec`, which names the container and the identity.
     pub async fn execute(&self, code: &str, namespace: &str) -> anyhow::Result<String> {
-        let container = self
-            .default_container()
-            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
-        let target = TerminalTarget {
-            container,
-            ssh_host: None,
-            login: None,
-            ssh_strict: self.member.ssh_strict,
-        };
+        let target = self.own_terminal_target(None)?;
         self.execute_terminal(code, namespace, &target)
             .await
             .map(|o| o.text)
@@ -1305,15 +1365,7 @@ impl IrisConnection {
         namespace: &str,
         ssh_host: &str,
     ) -> anyhow::Result<String> {
-        let container = self
-            .default_container()
-            .ok_or_else(|| anyhow::anyhow!("DOCKER_REQUIRED"))?;
-        let target = TerminalTarget {
-            container,
-            ssh_host: Some(ssh_host.to_string()),
-            login: None,
-            ssh_strict: self.member.ssh_strict,
-        };
+        let target = self.own_terminal_target(Some(ssh_host))?;
         self.execute_terminal(code, namespace, &target)
             .await
             .map(|o| o.text)
@@ -1676,7 +1728,9 @@ pub fn strip_iris_banner(output: &str) -> String {
                 // IRIS 2026.2+ prints "Node: <hostname>, Instance: IRIS" on session connect.
                 // Without this, its embedded ':' gets misparsed as a name:code pair by
                 // callers like parse_status_response (e.g. "Node" became the production name).
-                || (trimmed.starts_with("Node: ") && trimmed.contains(", Instance:")))
+                || (trimmed.starts_with("Node: ") && trimmed.contains(", Instance:"))
+                // The same line under `jpuw`: "ノード: <hostname> インスタンス: IRIS".
+                || (trimmed.starts_with("ノード: ") && trimmed.contains(" インスタンス: ")))
         {
             continue;
         }
@@ -1806,14 +1860,19 @@ pub fn delete_outcome(status: reqwest::StatusCode, body: &str) -> DeleteOutcome 
 
 /// Check an Atelier PUT response body for errors.
 /// Handles two error shapes: traditional status.errors array and the 2026.2 case where
-/// status.errors is empty but result.status contains "ERROR" text.
+/// status.errors is empty but result.status contains "ERROR" text ("エラー" under `jpuw`).
 /// Returns Some(error_message) if an error is found, None if successful.
 pub fn check_atelier_put_errors(body: &serde_json::Value) -> Option<String> {
     atelier_error_text(body, "Document upload failed")
 }
 
+/// How a `%Status` error text starts, by locale. IRIS localizes the word: `enuw` writes
+/// `ERROR #5001: ...`, `jpuw` writes `エラー #5001: ...`.
+const STATUS_ERROR_PREFIXES: &[&str] = &["ERROR", "エラー"];
+
 /// The error a 2xx Atelier reply carries, if any: the first `status.errors` entry (`no_text` when
-/// it has no `error` string), else a `result.status` that starts with `ERROR`.
+/// it has no `error` string), else a `result.status` that starts with one of
+/// [`STATUS_ERROR_PREFIXES`].
 fn atelier_error_text(body: &serde_json::Value, no_text: &str) -> Option<String> {
     if let Some(first) = body["status"]["errors"]
         .as_array()
@@ -1822,7 +1881,13 @@ fn atelier_error_text(body: &serde_json::Value, no_text: &str) -> Option<String>
         return Some(first["error"].as_str().unwrap_or(no_text).to_string());
     }
     match body["result"]["status"].as_str() {
-        Some(text) if text.trim_start().starts_with("ERROR") => Some(text.trim().to_string()),
+        Some(text)
+            if STATUS_ERROR_PREFIXES
+                .iter()
+                .any(|p| text.trim_start().starts_with(p)) =>
+        {
+            Some(text.trim().to_string())
+        }
         _ => None,
     }
 }
@@ -1928,7 +1993,7 @@ impl Drop for ScratchGuard {
                 let Ok(client) = super::http::client_with_store(
                     &tls,
                     super::http::ClientKind::Call,
-                    super::csp_session::store_for_primary(&base_url, &user),
+                    super::csp_session::store_for_primary(&base_url, &user, &pass),
                 ) else {
                     return;
                 };

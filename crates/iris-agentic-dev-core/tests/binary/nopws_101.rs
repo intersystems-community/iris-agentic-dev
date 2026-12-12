@@ -109,15 +109,13 @@ fn test_binary_iris_execute_has_execution_path_field_in_docker_only_mode() {
 
     // Create a temp config with docker_only=true to force docker exec path
     let dir = TempDir::new().unwrap();
-    let config_content = format!(
-        r#"
-container = "{}"
+    // The container comes from IRIS_CONTAINER, below: a project file's own container waits for
+    // `iris-agentic-dev trust` (test_project_container_172).
+    let config_content = r#"
 namespace = "USER"
 nopws = true
 docker_only = true
-"#,
-        live_container()
-    );
+"#;
     let config_path = dir.path().join(".iris-agentic-dev.toml");
     std::fs::write(&config_path, config_content).unwrap();
 
@@ -135,7 +133,7 @@ docker_only = true
         // iris_compile has no execution_path field to assert on.
         .env_remove("IRIS_HOST")
         .env_remove("IRIS_WEB_PORT")
-        .env_remove("IRIS_CONTAINER")
+        .env("IRIS_CONTAINER", live_container())
         .env_remove("IRIS_NAMESPACE")
         .env("OBJECTSCRIPT_WORKSPACE", dir.path())
         .env("IRIS_USERNAME", "_SYSTEM")
@@ -211,15 +209,13 @@ fn test_binary_iris_compile_has_execution_path_in_docker_only_mode() {
     use tempfile::TempDir;
 
     let dir = TempDir::new().unwrap();
-    let config_content = format!(
-        r#"
-container = "{}"
+    // The container comes from IRIS_CONTAINER, below: a project file's own container waits for
+    // `iris-agentic-dev trust` (test_project_container_172).
+    let config_content = r#"
 namespace = "USER"
 nopws = true
 docker_only = true
-"#,
-        live_container()
-    );
+"#;
     let config_path = dir.path().join(".iris-agentic-dev.toml");
     std::fs::write(&config_path, config_content).unwrap();
 
@@ -237,7 +233,7 @@ docker_only = true
         // iris_compile has no execution_path field to assert on.
         .env_remove("IRIS_HOST")
         .env_remove("IRIS_WEB_PORT")
-        .env_remove("IRIS_CONTAINER")
+        .env("IRIS_CONTAINER", live_container())
         .env_remove("IRIS_NAMESPACE")
         .env("OBJECTSCRIPT_WORKSPACE", dir.path())
         .env("IRIS_USERNAME", "_SYSTEM")
@@ -318,7 +314,6 @@ fn test_binary_iris_compile_missing_container_reports_container_unreachable() {
 
     let dir = TempDir::new().unwrap();
     let config_content = r#"
-container = "iad-no-such-container-xyz"
 namespace = "USER"
 nopws = true
 docker_only = true
@@ -331,7 +326,7 @@ docker_only = true
         .env_remove("IRIS_DESTRUCTIVE_TOOLS_ENABLED")
         .env_remove("IRIS_HOST")
         .env_remove("IRIS_WEB_PORT")
-        .env_remove("IRIS_CONTAINER")
+        .env("IRIS_CONTAINER", "iad-no-such-container-xyz")
         .env_remove("IRIS_NAMESPACE")
         .env("OBJECTSCRIPT_WORKSPACE", dir.path())
         .env("IRIS_USERNAME", "_SYSTEM")

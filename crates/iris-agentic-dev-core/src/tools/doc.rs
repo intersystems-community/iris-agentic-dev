@@ -843,6 +843,9 @@ fn write_result_succeeded(result: &rmcp::model::CallToolResult) -> bool {
 /// The compile-time gate on `content` as the document `name`: the gate's switch for the target
 /// server, and the refusal when the switch is on and the text holds code that runs while it
 /// compiles. Pure, so a caller can run it before it sends anything.
+///
+/// The storage-globals gate rides along: a class may not lay its storage over a code-storage or
+/// blocklisted global. It is a fixed rule, so it runs with the compile-time switch off too.
 fn compile_time_gate(
     name: &str,
     content: &str,
@@ -852,6 +855,10 @@ fn compile_time_gate(
         crate::policy::code_edit_gate::check_compile_time_code_mode(content, name)
     } else {
         None
+    };
+    let refusal = match refusal {
+        Some(r) => Some(r),
+        None => crate::tools::target::storage_globals_refusal(name, content)?,
     };
     Ok((gate, refusal))
 }
@@ -1838,6 +1845,33 @@ pub fn list_hides_scratch(pattern: &str, include_scratch: Option<bool>) -> bool 
     }
 }
 
+/// The category to show for a document. Atelier reports every routine as `RTN`, which does
+/// not match the MAC/INT/INC a caller filtered by, so routines report their type instead.
+pub fn doc_category(name: &str, cat: &str) -> String {
+    if cat.eq_ignore_ascii_case("RTN") {
+        if let Some((_, ext)) = name.rsplit_once('.') {
+            return ext.to_uppercase();
+        }
+    }
+    cat.to_string()
+}
+
+/// Joins per-route results. A failed route becomes a warning naming it, so one route's error
+/// no longer throws away what the others returned.
+pub fn merge_docnames(
+    results: Vec<(&str, Result<Vec<serde_json::Value>, String>)>,
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let mut docs = Vec::new();
+    let mut warnings = Vec::new();
+    for (label, result) in results {
+        match result {
+            Ok(d) => docs.extend(d),
+            Err(e) => warnings.push(format!("{label} documents not listed: {e}")),
+        }
+    }
+    (docs, warnings)
+}
+
 async fn fetch_docnames_for_cat(
     iris: &IrisConnection,
     client: &reqwest::Client,
@@ -1903,17 +1937,16 @@ async fn handle_list(
         }
     };
 
-    let mut all_docs: Vec<serde_json::Value> = Vec::new();
+    let mut results = Vec::with_capacity(cats.len());
     for cat in &cats {
-        match fetch_docnames_for_cat(iris, client, ns, cat).await {
-            Ok(docs) => all_docs.extend(docs),
-            Err(e) => {
-                return err_json(
-                    "SERVER_ERROR",
-                    &format!("failed to fetch {cat} docnames: {e}"),
-                )
-            }
-        }
+        results.push((
+            cat.as_str(),
+            fetch_docnames_for_cat(iris, client, ns, cat).await,
+        ));
+    }
+    let (all_docs, warnings) = merge_docnames(results);
+    if warnings.len() == cats.len() {
+        return err_json("SERVER_ERROR", &warnings.join("; "));
     }
 
     // Filter by pattern
@@ -1928,7 +1961,10 @@ async fn handle_list(
         .map(|doc| {
             serde_json::json!({
                 "name": doc["name"],
-                "category": doc["cat"],
+                "category": doc_category(
+                    doc["name"].as_str().unwrap_or(""),
+                    doc["cat"].as_str().unwrap_or(""),
+                ),
                 "ts": doc["ts"],
             })
         })
@@ -1939,13 +1975,17 @@ async fn handle_list(
     matched.truncate(max_results as usize);
     let count = matched.len() as i64;
 
-    ok_json(serde_json::json!({
+    let mut out = serde_json::json!({
         "success": true,
         "documents": matched,
         "count": count,
         "truncated": truncated,
         "namespace": ns,
-    }))
+    });
+    if !warnings.is_empty() {
+        out["warnings"] = serde_json::json!(warnings);
+    }
+    ok_json(out)
 }
 
 // ── 053: iris_execute_method handler ─────────────────────────────────────────

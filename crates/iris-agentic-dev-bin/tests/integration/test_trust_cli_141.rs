@@ -200,7 +200,7 @@ fn a_file_with_nothing_to_trust_exits_0_and_says_so() {
 fn trust_revoke_and_list_need_no_terminal() {
     let env = Env::new(RAISING);
     let entry = format!(
-        "{OPERATOR_WITH_COMMENTS}\n[[trust]]\npath = {:?}\nformat = 1\nsettings = ['connection = \"http://127.0.0.1:2\"', 'connection.namespace = \"PROD\"', 'write_tools_enabled = true']\ntrusted_at = \"2026-10-23T00:00:00Z\"\n",
+        "{OPERATOR_WITH_COMMENTS}\n[[trust]]\npath = {:?}\nformat = 1\nsettings = ['connection = \"http://127.0.0.1:2\"', 'connection.credentials = \"http://127.0.0.1:2\"', 'connection.namespace = \"PROD\"', 'write_tools_enabled = true']\ntrusted_at = \"2026-10-23T00:00:00Z\"\n",
         env.ws().to_string_lossy()
     );
     std::fs::write(env.operator(), &entry).unwrap();

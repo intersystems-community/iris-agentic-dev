@@ -101,9 +101,9 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("read_only", Tightening, "strict turns the scratch-class tools off", "read_only = \"strict\"\n"),
     decl("disabled_tools", Tightening, "removes tools", "disabled_tools = [\"iris_execute\"]\n"),
     decl("enabled_tools", Tightening, "an allowlist can only remove tools", "enabled_tools = [\"iris_info\"]\n"),
-    decl("container", Neutral, "names a container; the address it makes is bound by the trust entry", "container = \"c\"\n"),
+    decl("container", Loosening, "opens the docker leg, which runs as the container's OS user and checks no password, on a container the file names", "container = \"c\"\n"),
     decl("namespace", Neutral, "default namespace; reaches no further than the account's own rights", "namespace = \"USER\"\n"),
-    decl("host", Neutral, "where the server is; credentials follow the address, which trust records", "host = \"h\"\n"),
+    decl("host", Neutral, "where the server is; credentials follow the address, which trust records, and a loopback address is a loosening setting of its own (`connection.credentials`)", "host = \"h\"\n"),
     decl("web_port", Neutral, "where the server is", "web_port = 52773\n"),
     decl("port", Neutral, "alias of web_port", "port = 52773\n"),
     decl("web_prefix", Neutral, "where the server is", "web_prefix = \"p\"\n"),
@@ -120,6 +120,8 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("audit_payloads", OperatorOnly, "keeps full payloads in the local audit log", "audit_payloads = true\n"),
     decl("telemetry_sink", OperatorOnly, "sends telemetry records to IRIS", "telemetry_sink = \"iris\"\n"),
     decl("policy.*.execAsOsUser", OperatorOnly, "agent code runs as the OS user on this server", "[policy.x]\nexecAsOsUser = true\n"),
+    decl("policy.*.container", OperatorOnly, "the container a servers.json entry of this name may run docker exec in", "[policy.x]\ncontainer = \"c\"\n"),
+    decl("policy.*.serviceUsername", OperatorOnly, "the service account that container's docker exec runs as; the entry must name it", "[policy.x]\nserviceUsername = \"svc\"\n"),
     // ── [policy.<server>] ────────────────────────────────────────────────────────────────────
     decl("policy.*.writeTools", Loosening, "opens this server's write gate", "[policy.x]\nwriteTools = true\n"),
     decl("policy.*.destructiveTools", Loosening, "opens this server's destructive gate", "[policy.x]\ndestructiveTools = true\n"),
@@ -135,7 +137,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("instance.*.service_username", Loosening, "names the account agent code runs as", "[instance.x]\nservice_username = \"svc\"\n"),
     decl("instance.*.ssh_host", Loosening, "sends docker commands, and credentials, to a host the file names", "[instance.x]\nssh_host = \"h\"\n"),
     decl("instance.*.tls_verify", Loosening, "false stops checking this server's certificate", "[instance.x]\ntls_verify = false\n"),
-    decl("instance.*.container", Neutral, "names a container", "[instance.x]\ncontainer = \"c\"\n"),
+    decl("instance.*.container", Loosening, "opens the docker leg, which runs as the container's OS user and checks no password", "[instance.x]\ncontainer = \"c\"\n"),
     decl("instance.*.namespace", Neutral, "default namespace", "[instance.x]\nnamespace = \"USER\"\n"),
     decl("instance.*.host", Neutral, "where the server is", "[instance.x]\nhost = \"h\"\n"),
     decl("instance.*.web_port", Neutral, "where the server is", "[instance.x]\nweb_port = 1\n"),
@@ -498,6 +500,11 @@ pub struct OperatorSettings {
     pub exec_as_os_user: bool,
     /// Servers whose `[policy.<name>]` section sets `execAsOsUser = true`.
     pub exec_as_os_user_servers: Vec<String>,
+    /// `[policy.<name>] container = "<c>"`: the container a `servers.json` entry may use.
+    pub container_servers: std::collections::BTreeMap<String, String>,
+    /// `[policy.<name>] serviceUsername = "<u>"`: the account that container is opened for. Both
+    /// keys are needed; a container without it opens nothing.
+    pub service_account_servers: std::collections::BTreeMap<String, String>,
     pub http_token: Option<String>,
     pub local_skills: bool,
     pub audit_payloads: bool,
@@ -904,6 +911,24 @@ fn instance_address_lines(name: &str, t: &toml::Table) -> Vec<String> {
     v
 }
 
+/// String connection settings that loosen whenever a file sets them to a non-empty value, top
+/// level and per instance.
+const LOOSENING_STRING_KEYS: [&str; 3] = ["ssh_host", "service_username", "container"];
+
+/// The address a file's `host` names when it is this machine (the whole `scheme://host:port/prefix`,
+/// so a moved port lapses trust). The operator's environment credentials go to a loopback address
+/// of a project file only when the operator ran `trust` for it, because an ordinary process on the
+/// workstation can listen on any port there; a loopback address is therefore a loosening setting.
+/// Only the file's own connection counts: an `[instance.<name>]` entry never receives the
+/// environment's credentials, and the operator's loosening follows one only when the file is
+/// trusted for another reason or names the launch server (`Binding`). `None` for a file with no
+/// `host` or one that names another machine.
+fn loopback_address(t: &toml::Table) -> Option<String> {
+    t.get("host").and_then(str_of)?;
+    let e = endpoint_of(t, None)?;
+    e.is_loopback().then(|| e.to_string())
+}
+
 /// The file's `mode` when it is anything but `operate`. `operate` is what turns the declared
 /// instances and their roles on, so any other value, written in a workspace file, would move an
 /// `operate` fleet to a workbench. The test is the one the role resolution makes: the exact
@@ -930,13 +955,16 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
             push(k.to_string(), loosens_when.to_string());
         }
     }
-    for k in ["ssh_host", "service_username"] {
+    for k in LOOSENING_STRING_KEYS {
         if let Some(v) = table.get(k).and_then(str_of).filter(|v| !v.is_empty()) {
             push(k.to_string(), q(&v));
         }
     }
     if let Some(m) = mode_loosening(table) {
         push("mode".to_string(), q(&m));
+    }
+    if let Some(a) = loopback_address(table) {
+        push("connection.credentials".to_string(), q(&a));
     }
 
     if let Some(policies) = table.get("policy").and_then(|p| p.as_table()) {
@@ -1001,15 +1029,10 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
                     push(key("role"), q("workbench"));
                 }
             }
-            if let Some(v) = i
-                .get("service_username")
-                .and_then(str_of)
-                .filter(|v| !v.is_empty())
-            {
-                push(key("service_username"), q(&v));
-            }
-            if let Some(v) = i.get("ssh_host").and_then(str_of).filter(|v| !v.is_empty()) {
-                push(key("ssh_host"), q(&v));
+            for f in LOOSENING_STRING_KEYS {
+                if let Some(v) = i.get(f).and_then(str_of).filter(|v| !v.is_empty()) {
+                    push(key(f), q(&v));
+                }
             }
             if flag(i, "tls_verify") == Some(false) {
                 push(key("tls_verify"), "false".to_string());
@@ -1155,6 +1178,25 @@ pub fn operator_only_items(table: &toml::Table, file: &Path) -> Vec<SetAsideItem
                 .to_string(),
             lift: "the operator sets it; `iris-agentic-dev trust --show` says where".to_string(),
         });
+    let containers = ["container", "serviceUsername"]
+        .into_iter()
+        .flat_map(|key| {
+            policy_str_servers(table, key)
+                .into_iter()
+                .map(move |(name, value)| SetAsideItem {
+                    id: format!("workspace:policy.{name}.{key}"),
+                    part: None,
+                    kind: SetAsideKind::OperatorOnly,
+                    setting: format!("[policy.{name}] {key} = {}", q(&value)),
+                    server: Some(name),
+                    file: Some(file.to_string_lossy().into_owned()),
+                    reason:
+                        "only the operator can set this; iad does not read it from a project file"
+                            .to_string(),
+                    lift: "the operator sets it; `iris-agentic-dev trust --show` says where"
+                        .to_string(),
+                })
+        });
     OPERATOR_ONLY_KEYS
         .iter()
         .filter_map(|key| {
@@ -1189,6 +1231,7 @@ pub fn operator_only_items(table: &toml::Table, file: &Path) -> Vec<SetAsideItem
             })
         })
         .chain(per_server)
+        .chain(containers)
         .collect()
 }
 
@@ -1207,12 +1250,34 @@ fn policy_flag_servers(table: &toml::Table, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The `[policy.<name>]` sections of `table` that set the string `key`, by name.
+fn policy_str_servers(
+    table: &toml::Table,
+    key: &str,
+) -> std::collections::BTreeMap<String, String> {
+    table
+        .get("policy")
+        .and_then(|p| p.as_table())
+        .map(|policies| {
+            policies
+                .iter()
+                .filter_map(|(name, v)| {
+                    let c = v.get(key)?.as_str()?.trim();
+                    (!c.is_empty()).then(|| (name.clone(), c.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Operator-only settings from the operator file's raw table.
 pub fn operator_settings(table: &toml::Table) -> OperatorSettings {
     let b = |k: &str| table.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     OperatorSettings {
         exec_as_os_user: b("exec_as_os_user"),
         exec_as_os_user_servers: policy_flag_servers(table, "execAsOsUser"),
+        container_servers: policy_str_servers(table, "container"),
+        service_account_servers: policy_str_servers(table, "serviceUsername"),
         http_token: lookup(table, "transport.http_token")
             .and_then(|v| v.as_str())
             .map(str::to_string)
@@ -1478,6 +1543,7 @@ impl ConfigSnapshot {
         let ws_fleet = self.workspace_layer.as_ref().map(fleet_of);
         if let Some(f) = &op_fleet {
             fleet.instance.extend(f.instance.clone());
+            fleet.operator_instances = f.instance.keys().cloned().collect();
         }
         let mut shadowed: BTreeSet<String> = BTreeSet::new();
         if let Some(f) = &ws_fleet {
@@ -1501,14 +1567,34 @@ impl ConfigSnapshot {
                     let mut inst = inst.clone();
                     // Loosening settings count from a trusted file only (they are listed in
                     // `set_aside` otherwise): turning certificate checks off, and choosing the
-                    // account the agent's code runs as. The service-account drop is reported by
-                    // `connection_loosening_items`, which lists `service_username`.
+                    // account the agent's code runs as. The drops are reported by
+                    // `connection_loosening_items`, which also lists the `container`: it keeps
+                    // naming the instance, but its docker leg stays shut (`untrusted_containers`).
                     if !trust.is_trusted() {
                         if inst.tls_verify == Some(false) {
                             inst.tls_verify = None;
                         }
-                        inst.service_username = None;
-                        inst.service_password = None;
+                        // One arm per `LOOSENING_STRING_KEYS` entry: a key added to the list and
+                        // not handled here panics the first test that loads an untrusted
+                        // instance, instead of leaking quietly.
+                        for k in LOOSENING_STRING_KEYS {
+                            match k {
+                                "service_username" => {
+                                    inst.service_username = None;
+                                    inst.service_password = None;
+                                }
+                                "container" => {
+                                    if inst.container.as_deref().is_some_and(|c| !c.is_empty()) {
+                                        fleet.untrusted_containers.insert(name.clone());
+                                    }
+                                }
+                                // Not a field of `[instance.<name>]`.
+                                "ssh_host" => {}
+                                other => unreachable!(
+                                    "loosening key {other} has no rule for an untrusted instance"
+                                ),
+                            }
+                        }
                     }
                     fleet.instance.insert(name.clone(), inst);
                 }
@@ -1540,8 +1626,9 @@ impl ConfigSnapshot {
                 may_receive_credentials: ws_host
                     .as_deref()
                     .map(|_| {
-                        endpoint_of(t, launch_srv.as_ref())
-                            .is_some_and(|e| env_credentials_may_go_to(&e, launch_srv.as_ref()))
+                        endpoint_of(t, launch_srv.as_ref()).is_some_and(|e| {
+                            env_credentials_may_go_to(&e, launch_srv.as_ref(), false)
+                        })
                     })
                     .unwrap_or(true),
             },
@@ -1582,7 +1669,7 @@ impl ConfigSnapshot {
                             Binding::WorkspaceChosen {
                                 may_receive_credentials: endpoint_of(i, launch_srv.as_ref())
                                     .is_some_and(|e| {
-                                        env_credentials_may_go_to(&e, launch_srv.as_ref())
+                                        env_credentials_may_go_to(&e, launch_srv.as_ref(), false)
                                     }),
                             }
                         }
@@ -1702,6 +1789,18 @@ impl ConfigSnapshot {
                 }
             }
         }
+        fleet.approved_containers = self
+            .operator
+            .container_servers
+            .clone()
+            .into_iter()
+            .collect();
+        fleet.approved_service_accounts = self
+            .operator
+            .service_account_servers
+            .clone()
+            .into_iter()
+            .collect();
         self.fleet = fleet;
 
         // Credentials the file's host does not get.
@@ -1717,6 +1816,7 @@ impl ConfigSnapshot {
                     cfg,
                     &endpoint,
                     launch.as_ref(),
+                    self.connection_file_trusted(),
                     &|key| match &inputs.env_credentials_set {
                         Some(set) => set.iter().any(|k| k == key),
                         None => std::env::var(key).is_ok_and(|v| !v.is_empty()),
@@ -1733,8 +1833,9 @@ impl ConfigSnapshot {
                         reason: crate::iris::workspace_config::credentials_withheld_note(
                             &withheld, &endpoint,
                         ),
-                        lift: "put username and password in the file, or point IRIS_HOST \
-                               (scheme, port, prefix) at the file's server"
+                        lift: "put username and password in the file, point IRIS_HOST \
+                               (scheme, port, prefix) at the file's server, or run \
+                               `iris-agentic-dev trust` for the file"
                             .to_string(),
                     });
                 }
@@ -1754,6 +1855,17 @@ impl ConfigSnapshot {
 
     pub fn is_invalid(&self) -> bool {
         !self.errors.is_empty()
+    }
+
+    /// May the connection file's loopback address receive the environment's credentials? The
+    /// operator's own file does; a workspace or `--config` file does once the operator has run
+    /// `trust` for it.
+    pub fn connection_file_trusted(&self) -> bool {
+        match &self.connection_config {
+            Some((_, _, FileKind::Operator)) => true,
+            Some(_) => self.trust().is_trusted(),
+            None => false,
+        }
     }
 
     /// The workspace-layer file's trust state (`NotNeeded` when there is none).
@@ -2027,15 +2139,22 @@ fn filtered_workspace_config(
     trust: &TrustState,
     is_operator: bool,
 ) -> Option<WorkspaceConfig> {
-    let mut cfg: WorkspaceConfig = toml::Value::Table(f.table.clone()).try_into().ok()?;
+    // An untrusted file's loosening string settings are removed from the table before anything
+    // reads it, by the one list that also decides what needs trust: a key added there cannot be
+    // forgotten here.
+    let mut table = f.table.clone();
+    let untrusted = !is_operator && !trust.is_trusted();
+    if untrusted {
+        for k in LOOSENING_STRING_KEYS {
+            table.remove(k);
+        }
+    }
+    let mut cfg: WorkspaceConfig = toml::Value::Table(table).try_into().ok()?;
     // The gates travel as `DeclaredGates`, resolved with trust; the config never carries them on.
     cfg.write_tools_enabled = None;
     cfg.destructive_tools_enabled = None;
-    if !is_operator && !trust.is_trusted() {
-        if cfg.tls_verify == Some(false) {
-            cfg.tls_verify = None;
-        }
-        cfg.ssh_host = None;
+    if untrusted && cfg.tls_verify == Some(false) {
+        cfg.tls_verify = None;
     }
     Some(cfg)
 }
@@ -2079,13 +2198,14 @@ fn connection_loosening_items(
     out
 }
 
-/// `tls_verify = false`, `ssh_host` and `service_username`, top level and per instance.
+/// `tls_verify = false`, `ssh_host`, `service_username` and `container`, top level and per
+/// instance.
 fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> {
     let mut v = Vec::new();
     if table.get("tls_verify").and_then(|x| x.as_bool()) == Some(false) {
         v.push(("tls_verify".to_string(), "tls_verify = false".to_string()));
     }
-    for k in ["ssh_host", "service_username"] {
+    for k in LOOSENING_STRING_KEYS {
         if let Some(s) = table.get(k).and_then(str_of).filter(|s| !s.is_empty()) {
             v.push((k.to_string(), format!("{k} = {}", q(&s))));
         }
@@ -2100,7 +2220,7 @@ fn loosening_pairs_for_connection(table: &toml::Table) -> Vec<(String, String)> 
                 let k = format!("instance.{name}.tls_verify");
                 v.push((k.clone(), format!("{k} = false")));
             }
-            for f in ["ssh_host", "service_username"] {
+            for f in LOOSENING_STRING_KEYS {
                 if let Some(s) = i.get(f).and_then(str_of).filter(|s| !s.is_empty()) {
                     let k = format!("instance.{name}.{f}");
                     v.push((k.clone(), format!("{k} = {}", q(&s))));

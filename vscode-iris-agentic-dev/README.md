@@ -110,14 +110,14 @@ see [docs/windows-docker.md](https://github.com/intersystems-community/iris-agen
 
 ## Settings
 
-| Setting                          | Default     | Description                                                                                                                                 |
-| -------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iris-agentic-dev.serverPath`    | _(auto)_    | Full path to the iris-agentic-dev binary. Leave empty to use PATH or auto-install. User or remote settings only; a workspace cannot set it. |
-| `iris-agentic-dev.containerName` | _(empty)_   | Docker container name for tools that need direct container access.                                                                          |
-| `iris-agentic-dev.namespace`     | _(conn ns)_ | Namespace override. Leave empty to use the objectscript.conn namespace.                                                                     |
-| `iris-agentic-dev.toolset`       | `baseline`  | `baseline` — standard tools. `merged` — adds interop and container tools.                                                                   |
-| `iris-agentic-dev.tlsVerify`     | `true`      | Set `false` for self-signed TLS certificates.                                                                                               |
-| `iris-agentic-dev.scheme`        | _(auto)_    | Force `http` or `https`. Leave empty to auto-detect.                                                                                        |
+| Setting                          | Default     | Description                                                                                                                                                                                                       |
+| -------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iris-agentic-dev.serverPath`    | _(auto)_    | Full path to the iris-agentic-dev binary. Leave empty to use PATH or auto-install. User or remote settings only; a workspace cannot set it.                                                                       |
+| `iris-agentic-dev.containerName` | _(empty)_   | Docker container name for tools that need direct container access. User settings only: a workspace value is ignored. Name a project's container in its `.iris-agentic-dev.toml` and run `iris-agentic-dev trust`. |
+| `iris-agentic-dev.namespace`     | _(conn ns)_ | Namespace override. Leave empty to use the objectscript.conn namespace.                                                                                                                                           |
+| `iris-agentic-dev.toolset`       | `baseline`  | `baseline` — standard tools. `merged` — adds interop and container tools.                                                                                                                                         |
+| `iris-agentic-dev.tlsVerify`     | `true`      | Set `false` for self-signed TLS certificates.                                                                                                                                                                     |
+| `iris-agentic-dev.scheme`        | _(auto)_    | Force `http` or `https`. Leave empty to auto-detect.                                                                                                                                                              |
 
 ---
 

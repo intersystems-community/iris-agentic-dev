@@ -126,7 +126,7 @@ async fn ws_handshake_carries_user_agent_marker() {
     set_caller_mode(CallerMode::Mcp);
 
     // Probe the real Atelier version — WS requires V7+.
-    let probe_client = reqwest::Client::new();
+    let probe_client = iris_agentic_dev_core::testing::live_client();
     let ver_resp = probe_client
         .get(format!("{}/api/atelier/", conn.base_url))
         .basic_auth(&conn.username, Some(&conn.password))
@@ -241,8 +241,9 @@ fn docker_only_attribution_warn_once() {
 
     // docker_only is a config key — write a temp toml.
     let dir = tempfile::tempdir().expect("tempdir");
-    let cfg = format!("docker_only = true\ncontainer = \"{container}\"\nnamespace = \"USER\"\n");
-    std::fs::write(dir.path().join(".iris-agentic-dev.toml"), &cfg).unwrap();
+    // The container is IRIS_CONTAINER below: a project file's own container waits for trust.
+    let cfg = "docker_only = true\nnamespace = \"USER\"\n";
+    std::fs::write(dir.path().join(".iris-agentic-dev.toml"), cfg).unwrap();
 
     // Spawn in MCP mode so tool calls flow through call_tool where T019 fires.
     // Clear IRIS_HOST / IRIS_WEB_PORT so the binary cannot fall back to the CI HTTP

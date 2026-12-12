@@ -83,6 +83,13 @@ go:
 - `tls_verify = false`, on the connection or on an `[instance.<name>]` block;
 - `ssh_host`, which names the machine your code runs on;
 - `service_username`, which names the account your code runs as;
+- `container` at the top level of a project file, which names the container the docker exec
+  fallback runs in as the container's OS user. A container you name yourself (the home-directory
+  file, `IRIS_CONTAINER`, a flag) needs no trust. `iris-agentic-dev init` writes one and tells you
+  to run `trust`;
+- `[instance.<name>] container`, which opens the docker exec fallback, and that runs as the
+  container's OS user. Without trust the container still names the instance (a role declared on it
+  keeps matching), but the fallback does not use it;
 - `[instance.<name>] role = "workbench"`, which lifts a subject server's confirmation rule;
 - a `mode` other than `"operate"`, which turns the declared instances and their roles off. A project
   file that sets `mode = "operate"` is tightening and needs no trust.
@@ -152,14 +159,14 @@ Some settings are honoured only from the operator file or launch settings, never
 file, trusted or not. A workspace file that sets one gets it listed in `set_aside` as
 `operator_only`.
 
-| Setting                                                      | Launch form                               | What it does                                                                                                 |
-| ------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `[[trust]]`                                                  | none; written by `iris-agentic-dev trust` | The trust entries                                                                                            |
-| `exec_as_os_user = true`, `[policy.<s>] execAsOsUser = true` | `IAD_EXEC_AS_OS_USER=1`                   | Run the agent's code as the container's OS user; see [Service account](#service-account-for-the-agents-code) |
-| `[transport] http_token = "..."`                             | `IAD_HTTP_TOKEN`, `--auth-token-file`     | The bearer token of the [HTTP transport](#http-transport)                                                    |
-| `local_skills = true`                                        | `IAD_LOCAL_SKILLS=1`                      | Serve `skills/skills` from the working directory; see [skills.md](skills.md#serving-skills-from-a-directory) |
-| `audit_payloads = true`                                      | `IAD_AUDIT_PAYLOADS=1`                    | Keep full `code`, `query` and `args` text in the local audit log; the default records sizes                  |
-| `telemetry_sink = "iris"`                                    | `IAD_TELEMETRY_SINK=iris`                 | Also keep telemetry in IRIS; see [Telemetry](#telemetry). The default is the local file                      |
+| Setting                                                      | Launch form                               | What it does                                                                                                                                                       |
+| ------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `[[trust]]`                                                  | none; written by `iris-agentic-dev trust` | The trust entries                                                                                                                                                  |
+| `exec_as_os_user = true`, `[policy.<s>] execAsOsUser = true` | `IAD_EXEC_AS_OS_USER=1`                   | When the service account cannot log in to a terminal, run the agent's code as the container's OS user; see [Service account](#service-account-for-the-agents-code) |
+| `[transport] http_token = "..."`                             | `IAD_HTTP_TOKEN`, `--auth-token-file`     | The bearer token of the [HTTP transport](#http-transport)                                                                                                          |
+| `local_skills = true`                                        | `IAD_LOCAL_SKILLS=1`                      | Serve `skills/skills` from the working directory; see [skills.md](skills.md#serving-skills-from-a-directory)                                                       |
+| `audit_payloads = true`                                      | `IAD_AUDIT_PAYLOADS=1`                    | Keep full `code`, `query` and `args` text in the local audit log; the default records sizes                                                                        |
+| `telemetry_sink = "iris"`                                    | `IAD_TELEMETRY_SINK=iris`                 | Also keep telemetry in IRIS; see [Telemetry](#telemetry). The default is the local file                                                                            |
 
 ### Effective policy
 
@@ -330,6 +337,10 @@ Or configure manually:
 container = "myapp-iris"
 namespace = "MYAPP"
 ```
+
+A project file's `container` is a loosening setting, so iad sets it aside until you run
+`iris-agentic-dev trust` in the project directory (see [Trust](#trust)). To skip the step, name the
+container in your home-directory file or in `IRIS_CONTAINER`.
 
 ---
 
@@ -557,17 +568,19 @@ globalBlocklist = ["^AppHealthData"]
 irisAudit = true
 ```
 
-| Key                              | Values                                     | What it does                                                                                                                                                                                                 |
-| -------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `allow`                          | list of categories                         | Only these tool categories run. Omit it to permit every category.                                                                                                                                            |
-| `mcpTemplate`                    | `"dev"`, `"test"`, `"live"`                | Which categories the environment blocks; see [Effective policy](#effective-policy). Omit it and the server's system mode chooses.                                                                            |
-| `dataPolicy`                     | `"block"` (default), `"redact"`, `"allow"` | What the bulk-data tools (`journal_search`, `iris_message_body`, `stream_inspect`, and `iris_interop_query` calls that name a body) may return. Under `allow` each needs `acknowledgePhi: true` on the call. |
-| `globalBlocklist`                | list of global names or patterns           | Global patterns the global tools refuse, whether the call reads, writes or kills, added to the built-in list. It does not look inside `iris_query` or `iris_execute`.                                        |
-| `dataPolicyKillAllowlist`        | list of patterns                           | Patterns from your own `globalBlocklist` that an `iris_global` kill may still touch. It never exempts a built-in entry.                                                                                      |
-| `writeTools`, `destructiveTools` | `true` / `false`                           | The write and destructive tiers for this server only.                                                                                                                                                        |
-| `compileTimeGate`                | `true` / `false`                           | The compile-time gate for this server; see [Compile-time gate](#compile-time-gate).                                                                                                                          |
-| `irisAudit`                      | `true` / `false`                           | Emit a `%SYS.Audit` record per call.                                                                                                                                                                         |
-| `execAsOsUser`                   | `true`                                     | Operator-only: run the agent's code as the container's OS user on this server.                                                                                                                               |
+| Key                              | Values                                     | What it does                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`                          | list of categories                         | Only these tool categories run. Omit it to permit every category.                                                                                                                                                                                                                                                            |
+| `mcpTemplate`                    | `"dev"`, `"test"`, `"live"`                | Which categories the environment blocks; see [Effective policy](#effective-policy). Omit it and the server's system mode chooses.                                                                                                                                                                                            |
+| `dataPolicy`                     | `"block"` (default), `"redact"`, `"allow"` | What the bulk-data tools (`journal_search`, `iris_message_body`, `stream_inspect`, and `iris_interop_query` calls that name a body) may return. Under `allow` each needs `acknowledgePhi: true` on the call.                                                                                                                 |
+| `globalBlocklist`                | list of global names or patterns           | Global patterns the global tools refuse, whether the call reads, writes or kills, added to the built-in list. It does not look inside `iris_query` or `iris_execute`.                                                                                                                                                        |
+| `dataPolicyKillAllowlist`        | list of patterns                           | Patterns from your own `globalBlocklist` that an `iris_global` kill may still touch. It never exempts a built-in entry.                                                                                                                                                                                                      |
+| `writeTools`, `destructiveTools` | `true` / `false`                           | The write and destructive tiers for this server only.                                                                                                                                                                                                                                                                        |
+| `compileTimeGate`                | `true` / `false`                           | The compile-time gate for this server; see [Compile-time gate](#compile-time-gate).                                                                                                                                                                                                                                          |
+| `irisAudit`                      | `true` / `false`                           | Emit a `%SYS.Audit` record per call.                                                                                                                                                                                                                                                                                         |
+| `container`                      | container name                             | Operator-only: the container a `servers.json` entry of this name may use for a docker exec fallback. Needs `serviceUsername` too. An entry's own `container` (what `iris_add_server` writes) is saved but not used until this names the same one and the entry names the same service account; a change waits for a restart. |
+| `serviceUsername`                | account name                               | Operator-only: the service account that container's docker exec runs as. An entry saved with no account, or another one, gets no docker route.                                                                                                                                                                               |
+| `execAsOsUser`                   | `true`                                     | Operator-only: when the service account cannot log in to a terminal, run the agent's code as the container's OS user on this server.                                                                                                                                                                                         |
 
 `allow` and `mcpTemplate` also judge the tools that change where later calls go or start a
 container: `iris_select_container`, `iris_start_sandbox`, `iris_containers`, `iris_add_server`,
@@ -701,13 +714,22 @@ iris-agentic-dev resolves the IRIS connection in this order, and the first match
 8. `.vscode/settings.json` in the working directory (`objectscript.conn`)
 9. VS Code Server Manager (`intersystems.servers` plus the OS keychain credential)
 
-A workspace `.iris-agentic-dev.toml` comes with the repository, so the host it names is the
-repository's choice. When the file names a host but no `username`/`password`, iad sends your
-`IRIS_USERNAME`/`IRIS_PASSWORD` only if that host is this machine (`localhost`, `127.0.0.1`, `::1`)
-or the server `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name: the same
-scheme, host, port and prefix, not just the same host. Otherwise it sends the defaults, and
-`check_config` reports `credentials_withheld` (and a `credential_withheld` item in `set_aside`)
-with what to do: put the credentials in the file, or point `IRIS_HOST` at that server.
+A workspace `.iris-agentic-dev.toml` (or a `--config` file) comes with the repository, so the host
+it names is the repository's choice. When the file names a host but no `username`/`password`, iad
+sends your `IRIS_USERNAME`/`IRIS_PASSWORD` and `IRIS_SERVICE_USERNAME`/`IRIS_SERVICE_PASSWORD` only to:
+
+- the server `IRIS_HOST`, `IRIS_SCHEME`, `IRIS_WEB_PORT` and `IRIS_WEB_PREFIX` name: the same scheme,
+  host, port and prefix, not just the same host; or
+- a loopback address (`localhost`, `127.0.0.1`, `::1`) that you wrote in `~/.iris-agentic-dev.toml`
+  yourself, or that you approved with `iris-agentic-dev trust` for that file. `trust` records the
+  address and port, so a file that later moves to another port needs approving again.
+
+A loopback address is not safe by itself: any process on your machine can listen on any port
+there, and a repository can name the port. Otherwise iad sends the defaults, and `check_config`
+reports `credentials_withheld` (and a `credential_withheld` item in `set_aside`) with what to do:
+put the credentials in the file, point `IRIS_HOST` at that server, or run
+`iris-agentic-dev trust` for the file. Since 1.7.2 this also holds when the file names
+`localhost:<port>` and `IRIS_HOST` is unset or names another port.
 
 ### What discovery sends
 
@@ -720,8 +742,11 @@ server sends one. The first listener that identifies itself gets one credentiale
 others are listed in `check_config` under `discovery.skipped`, with the port and the reason.
 
 This is a fingerprint, not authentication: a hostile process on the same machine can imitate
-IRIS on purpose. On a shared host, name your server (`IRIS_HOST`, `--host`, or `IRIS_CONTAINER`
-in your launch settings) instead of relying on discovery. An instance that blocks all three
+IRIS on purpose. So since 1.7.2 the localhost scan sends your `IRIS_USERNAME`/`IRIS_PASSWORD` only
+to the port `IRIS_WEB_PORT` names. At any other port it connects with the defaults IRIS ships
+(`_SYSTEM`/`SYS`), and `discovery.skipped` says which variables it held back. If you rely on the
+scan with your own account, set `IRIS_WEB_PORT`. On a shared host, name your server (`IRIS_HOST`,
+`--host`, or `IRIS_CONTAINER` in your launch settings) instead of relying on discovery. An instance that blocks all three
 signs is no longer found automatically; set `IRIS_HOST`.
 
 A `.vscode/settings.json` named server (`objectscript.conn.server`) gets a Server Manager
@@ -816,8 +841,27 @@ The account needs `%Development:USE` on every path. Without it Atelier answers 4
 (`SERVICE_ACCOUNT_TERMINAL_DENIED`). When Atelier refuses the account, iad does **not** fall
 back to `docker exec`, which would run the code as `%All`.
 
-**A layout that works.** `%Development:USE` also opens the debugger and the rest of the Atelier
-API to the account. What stops it editing code is database permission, so lay the databases out
+**Where IRIS splits `%Development`.** Some IRIS versions deprecate `%Development` and split it into
+`%Development_IDE`, `%Development_CodeModify`, `%Development_Shell`, `%Development_Debug`,
+`%Development_Export` and `%Development_SQL`. IRIS 2026.3 does; 2026.2 and earlier do not, and neither do some builds
+after 2026.3. Go by the resources, not the version number: the instance has the
+split when `##class(Security.Resources).Exists("%Development_IDE")` in `%SYS` returns 1, or when the
+Management Portal lists `%Development_IDE` under System Administration > Security > Resources.
+`%Development:USE` alone opens none of iad's paths there. Grant, for each path the account uses:
+
+| Path                               | Resources                                                |
+| ---------------------------------- | -------------------------------------------------------- |
+| Atelier REST                       | `%Development_IDE:USE` and `%Development_CodeModify:USE` |
+| `docker exec`, NoPWS, SSH terminal | `%Development_Shell:USE`                                 |
+| WebSocket terminal                 | `%Development_IDE:USE` and `%Development_Debug:USE`      |
+
+Without `%Development_CodeModify`, IRIS does not save the class iad generates, so no code runs on
+the Atelier path. An instance without the split has none of these resources, and
+`Security.Roles.Create` refuses a role that names one (`ERROR #892`), so a role for each kind of
+instance is its own definition.
+
+**A layout that works.** `%Development:USE` (where it is split, `%Development_IDE` and
+`%Development_Debug`) also opens the debugger and the rest of the Atelier API to the account. What stops it editing code is database permission, so lay the databases out
 like this:
 
 1. Three databases: application code, application data and a scratch area.
@@ -825,15 +869,17 @@ like this:
    globals database is the application data. Map the application's packages and routines into
    it from the code database (`Config.MapPackages`, `Config.MapRoutines`).
 3. Give each database its own resource (`SYS.Database.ResourceName`; a new one is `%DB_%DEFAULT`).
-4. A role with `%Development:USE`, `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a
-   user with that role and password authentication.
+4. A role with `%Development:USE` (where it is split, the resources in the table above),
+   `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a user with that role and password
+   authentication.
 
 The compiler writes to the default routines database, so a namespace whose default is read-only
 cannot compile the class iad generates (`ERROR #302`), however `IrisDevTmp` is mapped. A class in
 a mapped application package cannot be saved (`<PROTECT>`); a class in an unmapped package lands
 in the scratch database and can do no more than run as the account. `iris_coverage` `run` and
-`start` also need read-write access to the IRISSYS database's resource, because the line monitor's
-state is system-wide; without it they answer `COVERAGE_PRIVILEGE_DENIED`.
+`start`, and `iris_test` with `coverage`, also need read-write access to the IRISSYS database's
+resource, because the line monitor's state is system-wide; without it they answer
+`COVERAGE_PRIVILEGE_DENIED`. The monitor's report and stop run as the same account as its start.
 
 **Per-server accounts.** A server you name with `server=` uses its own account, never the
 environment's. Give it `service_username` in `servers.json` (or `iris_add_server`) or in an
@@ -850,6 +896,25 @@ allow a `docker exec` route.
 procedure as the connection account, and only IRIS privileges limit that. The code store (`iris_doc`
 put, `iris_compile`, `iris_source_control`) keeps running as the connection account, so source
 control attributes edits to a real user.
+
+The terminal calls iad makes for itself (the docker-only `iris_compile`, stored-source reads,
+`skill_forget`, `force_writable`) drop to the same account through the login guard when one is
+configured, and fail with `SERVICE_ACCOUNT_LOGIN_FAILED` when they cannot. Without
+`IRIS_SERVICE_USERNAME` the default connection's container still runs them as its operating-system
+user, as before. A server that names a container but no account of its own is refused while
+`IRIS_SERVICE_USERNAME` is set, for these calls as for the agent's code. `execAsOsUser` does not
+cover them: it applies to the agent's own code only, so a server where the guard cannot work has
+no docker-only compile.
+
+A server that shares the default connection's address (an alias of it) takes the operator's
+`IRIS_SERVICE_USERNAME`. The `service_username` saved in its `servers.json` entry, which
+`iris_add_server` writes, does not choose the account. It also runs in the default connection's
+container, over the default's endpoint, and in the default's TLS and SSH settings, whatever the
+entry names for those: the entry is the default instance under another name, and a container or
+account the operator approved for a server is approved for that server's own address. To run in a
+different container, give it an address of its own. `container` in an entry must be a docker
+container name (letters, digits, `_ . -`, starting with a letter or digit); `iris_add_server`
+refuses anything else with `INVALID_CONTAINER`.
 
 **Running as the container's OS user instead.** Where the login guard cannot work, set
 `IAD_EXEC_AS_OS_USER=1` in the environment your MCP client launches iad with, or

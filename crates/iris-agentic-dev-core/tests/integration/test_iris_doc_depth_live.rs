@@ -27,7 +27,7 @@ fn make_conn() -> Option<(IrisConnection, reqwest::Client)> {
         password,
         DiscoverySource::EnvVar,
     );
-    let client = reqwest::Client::new();
+    let client = iris_agentic_dev_core::testing::live_client();
     Some((conn, client))
 }
 
@@ -208,4 +208,72 @@ async fn test_execute_method_live_integer_isvalid_numeric() {
         "1",
         "IsValid(42) should return 1: {v}"
     );
+}
+
+// ── #140: routine categories and the ALL default ──────────────────────────────
+
+async fn list_live(args: serde_json::Value) -> serde_json::Value {
+    let (iris, client) = make_conn().expect("IRIS_HOST must be set for live tests");
+    let p: IrisDocParams = serde_json::from_value(args).unwrap();
+    let result = handle_iris_doc(
+        &iris,
+        &client,
+        p,
+        &ElicitationStore::default(),
+        &CheckoutCache::default(),
+    )
+    .await
+    .unwrap();
+    serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
+}
+
+/// With no category the list used to fail outright on the MAC route and drop the classes.
+#[tokio::test]
+#[ignore]
+async fn list_with_no_category_returns_classes_and_routines() {
+    if make_conn().is_none() {
+        eprintln!("IRIS_HOST not set — skipping");
+        return;
+    }
+    let v = list_live(serde_json::json!({
+        "mode": "list", "pattern": "%SYS.*", "max_results": 1000,
+    }))
+    .await;
+    assert_eq!(v["success"], true, "{v}");
+    assert!(v.get("warnings").is_none(), "nothing should fail here: {v}");
+    let cats: std::collections::HashSet<&str> = v["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["category"].as_str())
+        .collect();
+    assert!(cats.contains("CLS"), "classes present: {cats:?}");
+    assert!(
+        cats.iter().any(|c| ["MAC", "INT", "INC"].contains(c)),
+        "routines present: {cats:?}"
+    );
+}
+
+/// Each routine type lists on its own and returns only documents of that type.
+#[tokio::test]
+#[ignore]
+async fn list_by_routine_type_returns_only_that_type() {
+    if make_conn().is_none() {
+        eprintln!("IRIS_HOST not set — skipping");
+        return;
+    }
+    for (cat, ext) in [("MAC", ".mac"), ("INT", ".int"), ("INC", ".inc")] {
+        let v = list_live(serde_json::json!({
+            "mode": "list", "pattern": "%*", "category": cat, "max_results": 1000,
+        }))
+        .await;
+        assert_eq!(v["success"], true, "{cat}: {v}");
+        let docs = v["documents"].as_array().unwrap();
+        assert!(!docs.is_empty(), "{cat}: iris-dev-iris ships some: {v}");
+        for d in docs {
+            let name = d["name"].as_str().unwrap();
+            assert!(name.to_lowercase().ends_with(ext), "{cat} returned {name}");
+            assert_eq!(d["category"], cat, "{name}");
+        }
+    }
 }

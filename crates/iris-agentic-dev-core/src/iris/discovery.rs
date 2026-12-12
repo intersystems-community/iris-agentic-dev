@@ -74,6 +74,34 @@ pub fn skipped_listeners() -> Vec<SkippedListener> {
     SKIPPED.lock().unwrap().clone()
 }
 
+/// The account the localhost scan uses at `port`, and the environment variables it held back.
+///
+/// A listener that says it is IRIS is only a listener: any process on the workstation can answer
+/// the identification requests (FR-024), so the operator's `IRIS_USERNAME`/`IRIS_PASSWORD` go to
+/// the one port `IRIS_WEB_PORT` names and to no other. Anywhere else the scan connects with the
+/// defaults IRIS ships (`_SYSTEM`/`SYS`), which are not a secret, and the held-back variables are
+/// reported. `env` reads one variable; a test passes its own.
+pub fn scan_credentials(
+    port: u16,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> (String, String, Vec<&'static str>) {
+    let set = |k: &str| env(k).filter(|v| !v.is_empty());
+    let named = set("IRIS_WEB_PORT").and_then(|p| p.trim().parse::<u16>().ok()) == Some(port);
+    let held: Vec<&'static str> = ["IRIS_USERNAME", "IRIS_PASSWORD"]
+        .into_iter()
+        .filter(|k| !named && set(k).is_some())
+        .collect();
+    let pick = |key: &str, default: &str| match (named, set(key)) {
+        (true, Some(v)) => v,
+        _ => default.to_string(),
+    };
+    (
+        pick("IRIS_USERNAME", "_SYSTEM"),
+        pick("IRIS_PASSWORD", "SYS"),
+        held,
+    )
+}
+
 fn note_skipped(port: u16, reason: &str) {
     tracing::info!("discovery: not sending credentials to port {port}: {reason}");
     SKIPPED.lock().unwrap().push(SkippedListener {
@@ -397,9 +425,8 @@ pub async fn discover_iris_with(
         }
     }
 
-    // 4. Localhost scan (parallel, 100ms each). Uses env var credentials.
-    let username = std::env::var("IRIS_USERNAME").unwrap_or_else(|_| "_SYSTEM".to_string());
-    let password = std::env::var("IRIS_PASSWORD").unwrap_or_else(|_| "SYS".to_string());
+    // 4. Localhost scan (parallel, 100ms each). The environment's credentials go only to the port
+    // `IRIS_WEB_PORT` names (`scan_credentials`).
     let namespace = std::env::var("IRIS_NAMESPACE").unwrap_or_else(|_| "USER".to_string());
 
     // Each listener says who it is first, through a client that has no way to send a credential.
@@ -433,6 +460,19 @@ pub async fn discover_iris_with(
         }
     }
     if let Some(port) = identified_port {
+        let (username, password, held) = scan_credentials(port, &|k| std::env::var(k).ok());
+        if !held.is_empty() {
+            note_skipped(
+                port,
+                &format!(
+                    "identified as IRIS, but {} not sent: any process on this machine can \
+                     answer as IRIS, so the environment's credentials go only to the port \
+                     IRIS_WEB_PORT names. The operator can launch with IRIS_WEB_PORT={port}, or \
+                     name the server and run `iris-agentic-dev trust`.",
+                    held.join(" and ")
+                ),
+            );
+        }
         if let Ok(client) = client_for(&tls, ClientKind::Scan) {
             if let Some(conn) = probe_atelier_with_client(
                 &client,

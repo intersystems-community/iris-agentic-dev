@@ -167,7 +167,7 @@ function fakeServerManager(calls) {
     exports: {
       getServerSpec: async (name) => {
         calls.push(`getServerSpec:${name}`);
-        return { name, password: "stored-secret" };
+        return { name, password: "stored1" };
       },
     },
   };
@@ -181,7 +181,7 @@ test("the stored Server Manager password goes to a user-level definition", async
   try {
     const [def] = await provider.provideMcpServerDefinitions(token);
     const out = await provider.resolveMcpServerDefinition(def, token);
-    assert.equal(out.env.IRIS_PASSWORD, "stored-secret");
+    assert.equal(out.env.IRIS_PASSWORD, "stored1");
     assert.equal(out.env.IRIS_HOST, "iris.corp.example");
   } finally {
     provider.dispose();
@@ -207,7 +207,7 @@ test("a workspace-only definition never receives the stored password", async () 
 });
 
 test("a workspace definition that carries its own password keeps it", async () => {
-  const own = { ...WS_PROD, password: "from-the-file" };
+  const own = { ...WS_PROD, password: "file-pw" };
   useConfig({ conn: { active: true, server: "dev" }, user: {}, workspace: { dev: own } });
   const calls = [];
   vscode.extensions.getExtension = () => fakeServerManager(calls);
@@ -215,7 +215,7 @@ test("a workspace definition that carries its own password keeps it", async () =
   try {
     const [def] = await provider.provideMcpServerDefinitions(token);
     const out = await provider.resolveMcpServerDefinition(def, token);
-    assert.equal(out.env.IRIS_PASSWORD, "from-the-file");
+    assert.equal(out.env.IRIS_PASSWORD, "file-pw");
     assert.deepEqual(calls, []);
   } finally {
     provider.dispose();
@@ -230,7 +230,7 @@ const USER_CONN = {
   port: 443,
   ns: "USER",
   username: "alice",
-  password: "user-level-secret",
+  password: "user-pw",
 };
 
 async function launch(connScopes, { user = {}, workspace = {} } = {}) {
@@ -254,7 +254,7 @@ test("a workspace that moves host and port does not inherit the user-level passw
   assert.equal(out.env.IRIS_PASSWORD, undefined);
   assert.equal(vscode.__shown.inputBox.length, 1, "the user is asked instead");
   assert.match(vscode.__shown.inputBox[0].prompt, /attacker\.example/);
-  assert.doesNotMatch(JSON.stringify(vscode.__log), /user-level-secret/);
+  assert.doesNotMatch(JSON.stringify(vscode.__log), /user-pw/);
 });
 
 test("a workspace folder that moves only the port does not inherit the password either", async () => {
@@ -278,7 +278,7 @@ test("a workspace that changes only the namespace keeps the user-level password"
     globalValue: USER_CONN,
     workspaceValue: { ns: "SCRATCH" },
   });
-  assert.equal(def.env.IRIS_PASSWORD, "user-level-secret");
+  assert.equal(def.env.IRIS_PASSWORD, "user-pw");
   assert.equal(def.env.IRIS_NAMESPACE, "SCRATCH");
 });
 
@@ -287,15 +287,15 @@ test("a workspace that repeats the user's host and port keeps the password", asy
     globalValue: USER_CONN,
     workspaceValue: { host: "IRIS.corp.example", port: 443 },
   });
-  assert.equal(def.env.IRIS_PASSWORD, "user-level-secret");
+  assert.equal(def.env.IRIS_PASSWORD, "user-pw");
 });
 
 test("a workspace conn that carries its own password uses that one", async () => {
   const { def } = await launch({
     globalValue: USER_CONN,
-    workspaceValue: { host: "ci.example", port: 80, password: "from-the-file" },
+    workspaceValue: { host: "ci.example", port: 80, password: "file-pw" },
   });
-  assert.equal(def.env.IRIS_PASSWORD, "from-the-file");
+  assert.equal(def.env.IRIS_PASSWORD, "file-pw");
 });
 
 test("a workspace that names another server does not inherit the password", async () => {
@@ -324,7 +324,7 @@ test("a user-level named server keeps the user-level conn password", async () =>
     { user: { prod: USER_PROD } }
   );
   assert.equal(def.env.IRIS_HOST, "iris.corp.example");
-  assert.equal(def.env.IRIS_PASSWORD, "user-level-secret");
+  assert.equal(def.env.IRIS_PASSWORD, "user-pw");
 });
 
 test("a conn set only in the workspace is the workspace's own, password included", async () => {
@@ -409,7 +409,7 @@ test("a workspace that repeats the user's username keeps the password", async ()
     globalValue: USER_CONN_ALICE,
     workspaceValue: { username: "alice" },
   });
-  assert.equal(def.env.IRIS_PASSWORD, "user-level-secret");
+  assert.equal(def.env.IRIS_PASSWORD, "user-pw");
 });
 
 test("a username that differs only in case keeps the password", async () => {
@@ -417,7 +417,7 @@ test("a username that differs only in case keeps the password", async () => {
     globalValue: USER_CONN_ALICE,
     workspaceFolderValue: { username: "Alice" },
   });
-  assert.equal(def.env.IRIS_PASSWORD, "user-level-secret");
+  assert.equal(def.env.IRIS_PASSWORD, "user-pw");
 });
 
 test("a workspace username with no user-level username gets no password", async () => {
@@ -427,4 +427,25 @@ test("a workspace username with no user-level username gets no password", async 
     workspaceValue: { username: "bob" },
   });
   assert.equal(def.env.IRIS_PASSWORD, undefined);
+});
+
+// --- containerName: only the user's own value counts (1.7.2) --------------------
+// A container named in the workspace's settings went to iad as IRIS_CONTAINER, a launch setting iad
+// trusts, while the same name in the project's .iris-agentic-dev.toml waits for `trust`.
+
+test("containerName is application-scoped, so a workspace cannot set it", () => {
+  const prop = pkg.contributes.configuration.properties["iris-agentic-dev.containerName"];
+  assert.equal(prop.scope, "application");
+});
+
+test("a workspace containerName does not reach iad", async () => {
+  for (const layer of ["workspaceValue", "workspaceFolderValue"]) {
+    const def = await launchIad({ containerName: { defaultValue: "", [layer]: "repo-iris" } });
+    assert.equal(def.env.IRIS_CONTAINER, undefined, layer);
+  }
+});
+
+test("the user's own containerName is used", async () => {
+  const def = await launchIad({ containerName: { defaultValue: "", globalValue: "my-iris", workspaceValue: "repo-iris" } });
+  assert.equal(def.env.IRIS_CONTAINER, "my-iris");
 });

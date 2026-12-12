@@ -1501,7 +1501,7 @@ fn the_skill_inventory_lists_every_bundled_skill() {
     assert!(
         phantom.is_empty(),
         "{} skill(s) are listed in the docs/skills.md inventory but are not in EMBEDDED_SKILLS — \
-         `skill(action=\"describe\")` will answer count: 0 for them: {:?}",
+         `skill_describe` will answer NOT_FOUND for them: {:?}",
         phantom.len(),
         phantom
     );
@@ -1510,6 +1510,123 @@ fn the_skill_inventory_lists_every_bundled_skill() {
         "only {} embedded skill(s) were read — EMBEDDED_SKILLS is the source of truth for this \
          test and it appears empty",
         embedded.len()
+    );
+}
+
+// ── #167: which tool reads a bundled skill ───────────────────────────────────
+
+/// `skill(action="describe")` reads `^SKILLS(name)` on the server and nothing else, so for every
+/// bundled skill it answers NOT_FOUND. `skill_describe` is the tool that looks in the binary first.
+const ISKILLS_ONLY_DESCRIBE: &str = "action=\"describe\"";
+
+fn bundled_skill_names() -> BTreeSet<String> {
+    iris_agentic_dev_core::skills::bundled::embedded_skill_dirs()
+        .into_iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// The instructions every agent receives at `initialize` send it to the tool that can find the
+/// skills they name.
+///
+/// They said "call skill(action=\"describe\") for objectscript-guardrails and objectscript-review",
+/// and both are bundled, so an agent that did as told got NOT_FOUND before writing any ObjectScript
+/// (#167). The string is read from `get_info()`, the value the server sends, not from the source.
+#[test]
+fn the_initialize_instructions_send_bundled_skills_to_skill_describe() {
+    use rmcp::ServerHandler;
+
+    let tools = IrisTools::new(None).expect("IrisTools::new");
+    let instructions = tools
+        .get_info()
+        .instructions
+        .expect("get_info() carries instructions");
+
+    let named: Vec<String> = bundled_skill_names()
+        .into_iter()
+        .filter(|s| instructions.contains(s.as_str()))
+        .collect();
+    assert!(
+        !named.is_empty(),
+        "the instructions name no bundled skill, so this test checks nothing: {instructions}"
+    );
+    assert!(
+        !instructions.contains(ISKILLS_ONLY_DESCRIBE),
+        "the instructions send the agent to skill(action=\"describe\"), which reads only ^SKILLS \
+         and answers NOT_FOUND for the bundled skills they name ({named:?}): {instructions}"
+    );
+    assert!(
+        instructions.contains("skill_describe"),
+        "the instructions name bundled skills ({named:?}) without naming skill_describe, the tool \
+         that reads them: {instructions}"
+    );
+
+    // Every `name(` in the instructions is a tool call an agent will copy, so it must exist.
+    let registered = tools.registered_tool_names();
+    let call = Regex::new(r"\b([a-z][a-z0-9_]*)\(").unwrap();
+    let unknown: Vec<&str> = call
+        .captures_iter(&instructions)
+        .map(|c| c.get(1).unwrap().as_str())
+        .filter(|n| !registered.contains(*n))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "the instructions call tool(s) the server does not register: {unknown:?}"
+    );
+    assert!(
+        registered.contains("skill_describe"),
+        "skill_describe is not registered, so the instructions point at nothing"
+    );
+}
+
+/// The `skill` tool's own description says what its `describe` reads, so an agent choosing between
+/// `skill` and `skill_describe` for a bundled skill is told which one finds it. It said "returns one
+/// skill", which is how the instructions above came to send agents to the wrong one.
+#[test]
+fn the_skill_tool_says_it_reads_only_the_skills_global() {
+    let tools = IrisTools::new(None).expect("IrisTools::new");
+    let description = tools
+        .tool_catalogue()
+        .into_iter()
+        .find(|t| t.name == "skill")
+        .and_then(|t| t.description)
+        .expect("the skill tool is registered with a description");
+    for needed in ["^SKILLS", "skill_describe"] {
+        assert!(
+            description.contains(needed),
+            "the skill tool's description does not mention {needed}, so nothing tells an agent \
+             that action=describe misses every bundled skill: {description}"
+        );
+    }
+}
+
+/// The same mistake in the docs: an example that passes a bundled skill to
+/// `skill(action="describe", name=...)` teaches a call that answers NOT_FOUND.
+#[test]
+fn no_doc_describes_a_bundled_skill_through_the_skills_global() {
+    let bundled = bundled_skill_names();
+    let call =
+        Regex::new(r#"skill\(\s*action\s*=\s*"describe"\s*,\s*name\s*=\s*"([^"]+)""#).unwrap();
+    let root = repo_root();
+    let mut files = all_doc_files();
+    files.extend(["README.md", "CLAUDE.md", "docs/skills.md"].map(|f| root.join(f)));
+
+    let mut hits = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap_or_default();
+        for (n, line) in text.lines().enumerate() {
+            for c in call.captures_iter(line) {
+                let name = &c[1];
+                if bundled.contains(name) {
+                    hits.push(format!("{}:{}: {name}", f.display(), n + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "these examples pass a bundled skill to skill(action=\"describe\"), which reads only \
+         ^SKILLS and answers NOT_FOUND; use skill_describe(name=...) instead: {hits:#?}"
     );
 }
 

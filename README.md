@@ -6,6 +6,9 @@ from any MCP-compatible agent or from the command line.
 
 Requires IRIS 2023.1 or later. Works with native IRIS on Windows or Linux, and with Docker.
 
+**Coding agents:** start with the [agent brief](docs/agent-brief.md). It says how to connect, which
+skills to load, which tool chains work, and what iad does not do.
+
 ---
 
 ## Pick your mode
@@ -90,13 +93,13 @@ overwrite them and stamp them so later upgrades pick them up.
 
 Each release publishes a `SHA256SUMS` file next to the binaries. Download a
 specific version, check the binary against that file, and install it only if
-the check passes. The commands below fetch v1.7.1; change the tag in `base` for
+the check passes. The commands below fetch v1.7.2; change the tag in `base` for
 another release.
 
 Mac (Apple Silicon; on Intel use `iris-agentic-dev-macos-x86_64`):
 
 ```bash
-base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.1
+base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.2
 cd "$(mktemp -d)"
 curl -fsSLO $base/iris-agentic-dev-macos-arm64
 curl -fsSLO $base/SHA256SUMS
@@ -115,7 +118,7 @@ xattr -d com.apple.quarantine /usr/local/bin/iris-agentic-dev 2>/dev/null
 Linux x86_64 (use `iris-agentic-dev-linux-aarch64` on arm64):
 
 ```bash
-base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.1
+base=https://github.com/intersystems-community/iris-agentic-dev/releases/download/v1.7.2
 cd "$(mktemp -d)"
 curl -fsSLO $base/iris-agentic-dev-linux-x86_64
 curl -fsSLO $base/SHA256SUMS
@@ -129,7 +132,7 @@ repository yet, so for now `winget` answers "No package found" and the manual in
 the way in.
 
 **Windows (manual)**: download `iris-agentic-dev-windows-x86_64.exe` and `SHA256SUMS` from the
-[v1.7.1 release](https://github.com/intersystems-community/iris-agentic-dev/releases/tag/v1.7.1),
+[v1.7.2 release](https://github.com/intersystems-community/iris-agentic-dev/releases/tag/v1.7.2),
 check that `(Get-FileHash .\iris-agentic-dev-windows-x86_64.exe).Hash` matches the
 line for that file in `SHA256SUMS` (the comparison is case-insensitive), and place
 it on your PATH. The Windows binary is not yet signed by the corporate pipeline; the
@@ -349,6 +352,9 @@ container = "myapp-iris"
 namespace = "MYAPP"
 ```
 
+A project file's `container` waits for `iris-agentic-dev trust` (run it in the project directory),
+or name the container in `IRIS_CONTAINER` or your home-directory file instead.
+
 ### Docker (enterprise image)
 
 Enterprise IRIS images (`intersystems/iris`, `intersystems/irishealth`) ship without a
@@ -485,7 +491,8 @@ connection's `IRIS_CONTAINER`; give it a `container` to allow a docker fallback.
 **What the account needs.** The account has to reach `/api/atelier` and the terminal, and
 both check the `%Development` resource, so it needs `%Development:USE`. An account without it
 gets `SERVICE_ACCOUNT_HTTP_DENIED` over HTTP and `SERVICE_ACCOUNT_TERMINAL_DENIED` in a
-terminal. `%Development:USE` also opens the debugger and the rest of the Atelier API to that
+terminal. Some IRIS versions, 2026.3 among them, split `%Development` into narrower resources, and
+each path needs its own; see [connecting.md](docs/connecting.md#service-account-for-the-agents-code). `%Development:USE` also opens the debugger and the rest of the Atelier API to that
 account; what stops it editing code is database permission, so lay the databases out like this:
 
 1. Three databases: application code, application data and a scratch area.
@@ -493,8 +500,9 @@ account; what stops it editing code is database permission, so lay the databases
    whose globals database is the application data. Map the application's packages and
    routines into it from the code database (`Config.MapPackages`, `Config.MapRoutines`).
 3. Set each database's resource (`SYS.Database.ResourceName`; a new one is `%DB_%DEFAULT`).
-4. A role with `%Development:USE`, `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`,
-   and a user with that role and password authentication.
+4. A role with `%Development:USE` (where it is split, the per-path resources in
+   connecting.md), `%DB_<code>:R`, `%DB_<data>:RW` and `%DB_<scratch>:RW`, and a user with that
+   role and password authentication.
 
 The compiler writes to the default routines database, so a namespace whose default is
 read-only cannot compile the class iad generates (`ERROR #302`), however `IrisDevTmp` is

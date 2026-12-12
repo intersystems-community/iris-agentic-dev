@@ -35,12 +35,15 @@ tracing.workspace = true
 urlencoding = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+# The keyed tag that names a password in a cookie-store key. Both are already in the lock file.
+hmac = "0.13"
+sha2 = "0.11"
 dirs = "7"
 keyring = { version = "4.2", features = ["v1"] }
 keyring-core = { version = "1" }
 tree-sitter = "0.27"
 tree-sitter-objectscript = "1.10"
-tree-sitter-objectscript-routine = "1.10"
+tree-sitter-objectscript-routine = "2.0"
 quick-xml = "0.42"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "connect", "handshake"], default-features = false }
 futures-util = { version = "0.3", features = ["sink"] }

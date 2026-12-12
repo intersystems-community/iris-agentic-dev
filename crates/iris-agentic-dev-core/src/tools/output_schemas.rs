@@ -385,6 +385,12 @@ pub struct IrisAddServerOk {
     /// Where this call left the service account's password: `keychain`, `file` or `none`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_credential_store: Option<String>,
+    /// `true` when the call named a container: it is saved and not used until the operator
+    /// names it for this server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_inert: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_note: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

@@ -44,7 +44,7 @@ fn body(r: &rmcp::model::CallToolResult) -> Value {
 
 /// The monitor's routine count and whether it reports itself active, read the same way the tool
 /// reads them. A monitor started on routines that do not exist has a count of 0 and is active.
-async fn monitor_state() -> (i64, bool) {
+pub async fn monitor_state() -> (i64, bool) {
     let out = run(r#"Try { Set a=+##class(%Monitor.System.LineByLine).IsActive() } Catch ex { Set a="ERR "_ex.DisplayString() }
 Write "N|"_##class(%Monitor.System.LineByLine).GetRoutineCount()_"|A|"_a"#)
     .await;
@@ -61,13 +61,13 @@ Write "N|"_##class(%Monitor.System.LineByLine).GetRoutineCount()_"|A|"_a"#)
 }
 
 /// Whether a monitor is running at all: routines monitored, or started and active.
-async fn running() -> bool {
+pub async fn running() -> bool {
     let (count, active) = monitor_state().await;
     count > 0 || active
 }
 
 /// Stop the monitor, which the caller has just established it started.
-async fn stop_own_monitor() {
+pub async fn stop_own_monitor() {
     run("Do ##class(%Monitor.System.LineByLine).Stop() Write 1").await;
 }
 

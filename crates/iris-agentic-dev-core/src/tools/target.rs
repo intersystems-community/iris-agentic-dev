@@ -218,6 +218,22 @@ pub fn compile_gate() -> Result<CompileGate, McpError> {
         .map_err(|_| not_resolved())
 }
 
+/// The storage-globals gate on a class document about to be written, judged against the target's
+/// blocklist. A fixed rule for code-storage globals, so it runs whatever the compile-time gate's
+/// switch says. Fails closed outside a pipeline scope.
+pub fn storage_globals_refusal(doc: &str, content: &str) -> Result<Option<Value>, McpError> {
+    CALL_TARGET
+        .try_with(|t| {
+            crate::policy::storage_globals_gate::check_storage_globals(
+                content,
+                doc,
+                &t.primary.effective.global_blocklist.value,
+                &t.primary.key,
+            )
+        })
+        .map_err(|_| not_resolved())
+}
+
 /// The error a handler sees when it reads its target outside a pipeline scope.
 fn not_resolved() -> McpError {
     McpError::internal_error(
@@ -357,6 +373,42 @@ pub fn same_instance(a: &str, b: &str) -> bool {
     }
 }
 
+/// The connection a call that names a pool member runs against. For a real member (not `_env`, not
+/// a name for the default's address) it is marked so that [`IrisConnection::default_container`]
+/// reads only the member's own container.
+pub fn as_named_member(conn: Arc<IrisConnection>, member: bool) -> Arc<IrisConnection> {
+    if !member {
+        return conn;
+    }
+    let mut owned = (*conn).clone();
+    owned.member.named_member = true;
+    Arc::new(owned)
+}
+
+/// A server entry at the default connection's address, as a call runs it: the default connection
+/// with the entry's login and namespace, and nothing else of the entry's.
+///
+/// An alias is the default instance under another name, so it takes the default's account
+/// ([`decide_identity`]) and runs in the default's container only. An entry's own `container` was
+/// approved for its own account (`approved_container`), and an agent can re-save the entry at the
+/// default's address, so honouring it here would run code in that container as an account nobody
+/// approved for it. The service account's credentials go to the default's endpoint, never to an
+/// address the entry chose (`same_instance` counts every loopback spelling and port as one).
+pub fn as_alias_of_default(
+    conn: Arc<IrisConnection>,
+    default: &IrisConnection,
+) -> Arc<IrisConnection> {
+    // Built from the default, not patched one field at a time: every field that decides where and
+    // as whom code runs (endpoint, TLS, SSH host and strictness, container, the withheld-credentials
+    // note, the expected user) is the default's. Only the entry's login and namespace stay its own,
+    // and IRIS checks that login on every call.
+    let mut owned = default.clone();
+    owned.username = conn.username.clone();
+    owned.password = conn.password.clone();
+    owned.namespace = conn.namespace.clone();
+    Arc::new(owned)
+}
+
 /// The role and `[instance.*]` key of a connection (R1 D5).
 ///
 /// In operate mode the connection is matched against the declared instances by container name or
@@ -393,35 +445,62 @@ pub fn resolve_role(
     //           instances that omit namespace in their config.
     // This prevents a subject-role entry on the same host from shadowing a workbench-role entry
     // that also declares the active namespace.
-    for pass in 0..2u8 {
-        for (name, inst) in &fleet.instance {
-            let host_matches = if let Some(ref ic) = inst.container {
-                active_container.as_deref() == Some(ic.as_str())
-            } else {
-                inst.host
+    // Two-pass match over one group of instances, in a fixed order (by name): the instances are a
+    // hash map, so the first match used to change from one process to the next.
+    let classify = |group: &[(&String, &crate::iris::workspace_config::InstanceConfig)]| {
+        for pass in 0..2u8 {
+            for (name, inst) in group {
+                let host_matches = if let Some(ref ic) = inst.container {
+                    active_container.as_deref() == Some(ic.as_str())
+                } else {
+                    inst.host
+                        .as_deref()
+                        .map(|h| iris.base_url.contains(&format!("://{h}:")))
+                        .unwrap_or(false)
+                };
+                if !host_matches {
+                    continue;
+                }
+                let ns_matches = inst
+                    .namespace
                     .as_deref()
-                    .map(|h| iris.base_url.contains(&format!("://{h}:")))
-                    .unwrap_or(false)
-            };
-            if !host_matches {
-                continue;
-            }
-            let ns_matches = inst
-                .namespace
-                .as_deref()
-                .map(|ns| ns.to_uppercase() == active_ns)
-                .unwrap_or(false);
-            let matches = if pass == 0 {
-                ns_matches && inst.namespace.is_some()
-            } else {
-                true
-            };
-            if matches {
-                return (inst.role, name.clone());
+                    .map(|ns| ns.to_uppercase() == active_ns)
+                    .unwrap_or(false);
+                if pass == 1 || ns_matches {
+                    return Some((inst.role, (*name).clone()));
+                }
             }
         }
-    }
-    (ConnectionRole::Workbench, String::new())
+        None
+    };
+    let mut operator: Vec<_> = fleet
+        .instance
+        .iter()
+        .filter(|(n, _)| fleet.operator_instances.contains(*n))
+        .collect();
+    let mut project: Vec<_> = fleet
+        .instance
+        .iter()
+        .filter(|(n, _)| !fleet.operator_instances.contains(*n))
+        .collect();
+    operator.sort_by_key(|(n, _)| (*n).clone());
+    project.sort_by_key(|(n, _)| (*n).clone());
+
+    // A project instance block has the default role, `workbench`, so one at the operator's host
+    // with a namespace used to outrank the operator's own `subject` entry (which has none) and open
+    // the role gate, with nothing set aside, because it names no role. Trust does not change that:
+    // it records `role` only where the file writes one, so a trusted file could add such a block
+    // without its trust lapsing (round 7). An instance the operator declared decides; the
+    // project's can only tighten it (`subject`). Where the operator names nothing for this
+    // server, the project's own classification stands.
+    let found = match (classify(&operator), classify(&project)) {
+        (Some(o), Some(p)) if p.0 == ConnectionRole::Subject && o.0 != ConnectionRole::Subject => {
+            Some(p)
+        }
+        (Some(o), _) => Some(o),
+        (None, p) => p,
+    };
+    found.unwrap_or((ConnectionRole::Workbench, String::new()))
 }
 
 /// The write gates of a pool member that is the default connection under another name.
@@ -601,17 +680,6 @@ impl IrisTools {
     /// server that is not connected and a read outside a pipeline scope are errors in the shape the
     /// handlers return.
     pub fn exec_context(&self) -> Result<exec::ExecContext, exec::ExecError> {
-        self.exec_context_as(true)
-    }
-
-    /// [`Self::exec_context`] that runs as the connection's own user whatever identity the call
-    /// resolved: for the code iad wrote itself within a call that also runs the agent's (the
-    /// monitor stop and report of `iris_test` with coverage).
-    pub fn primary_exec_context(&self) -> Result<exec::ExecContext, exec::ExecError> {
-        self.exec_context_as(false)
-    }
-
-    fn exec_context_as(&self, with_identity: bool) -> Result<exec::ExecContext, exec::ExecError> {
         let t = self
             .target()
             .map_err(|e| exec::ExecError::new(ERR_TARGET_NOT_RESOLVED, e.message.to_string()))?;
@@ -619,12 +687,7 @@ impl IrisTools {
         let conn = s.conn.clone().ok_or_else(|| {
             exec::ExecError::new("IRIS_UNREACHABLE", format!("{} is not connected.", s.key))
         })?;
-        let identity = if with_identity {
-            &s.identity
-        } else {
-            &ExecIdentity::Primary
-        };
-        let (conn, client, expected, source) = match identity {
+        let (conn, client, expected, source) = match &s.identity {
             ExecIdentity::Refused { code, reason } => {
                 return Err(exec::ExecError::new(code, reason.clone()));
             }
@@ -674,13 +737,14 @@ impl IrisTools {
             .names()
             .into_iter()
             .filter_map(|name| {
-                let c = pool.peek(Some(name)).ok()?;
+                let mut c = pool.peek(Some(name)).ok()?;
                 let target = if name == "_env" {
                     IdentityTarget::EnvMember
-                } else if default
+                } else if let Some(d) = default
                     .as_deref()
-                    .is_some_and(|d| same_instance(&d.base_url, &c.base_url))
+                    .filter(|d| same_instance(&d.base_url, &c.base_url))
                 {
+                    c = as_alias_of_default(c, d);
                     IdentityTarget::AliasOfDefault
                 } else {
                     IdentityTarget::Member
@@ -756,8 +820,8 @@ impl IrisTools {
             Ok(r) if r.status().is_success() => "ok".to_string(),
             Ok(r) => format!(
                 "denied (HTTP {}): the account cannot log in to /api/atelier. It needs \
-                 %Development:USE (the application's resource) and password authentication on the \
-                 application",
+                 %Development:USE (where IRIS splits it, as 2026.3 does, %Development_IDE:USE), the \
+                 application's resource, and password authentication on the application",
                 r.status().as_u16()
             ),
             Err(_) => "unreachable".to_string(),
@@ -1460,11 +1524,7 @@ impl IrisTools {
             }
             _ => conn.member.service_password.clone().unwrap_or_default(),
         };
-        let mut svc = (**conn).clone();
-        svc.username = user.clone();
-        svc.password = password;
-        svc.member.expect_user = Some(user.clone());
-        let client = match self.identity_client(&conn.base_url, &user, &conn.tls) {
+        let client = match self.identity_client(&conn.base_url, &user, &password, &conn.tls) {
             Ok(c) => c,
             Err(e) => {
                 return ExecIdentity::Refused {
@@ -1473,6 +1533,10 @@ impl IrisTools {
                 }
             }
         };
+        let mut svc = (**conn).clone();
+        svc.username = user.clone();
+        svc.password = password;
+        svc.member.expect_user = Some(user.clone());
         ExecIdentity::Service {
             conn: Arc::new(svc),
             client,
@@ -1481,18 +1545,21 @@ impl IrisTools {
         }
     }
 
-    /// The HTTP client of one service account on one server, built once. Its cookie jar is that
-    /// identity's own and is registered for logout.
+    /// The HTTP client of one service account with one password on one server, built once. Its
+    /// cookie jar is that credential's own and is registered for logout: a second entry naming the
+    /// same service account with a wrong password must not ride the first one's CSP session.
     fn identity_client(
         &self,
         base_url: &str,
         user: &str,
+        password: &str,
         tls: &crate::iris::http::TlsSetting,
     ) -> anyhow::Result<Arc<reqwest::Client>> {
         let key = format!(
-            "{}|{}",
+            "{}|{}|{}",
             base_url.trim_end_matches('/'),
-            user.to_ascii_lowercase()
+            user.to_ascii_lowercase(),
+            crate::iris::csp_session::password_fingerprint(password)
         );
         let mut clients = self.identity_clients.lock().unwrap();
         if let Some(c) = clients.get(&key) {
@@ -1559,7 +1626,16 @@ impl IrisTools {
         let (mut role, instance) = if snap.fleet.mode.as_deref() == Some("operate")
             && snap.fleet.instance.contains_key(name)
         {
-            (effective.role.value, name.to_string())
+            // The name's own role, unless the address belongs to a subject server: an instance
+            // with no `role` (so `workbench`) declared at a subject's address would otherwise
+            // open the role gate for that server by name (round 7).
+            let by_address = resolve_role(snap, Some(&conn), &namespace).0;
+            let role = if by_address == ConnectionRole::Subject {
+                ConnectionRole::Subject
+            } else {
+                effective.role.value
+            };
+            (role, name.to_string())
         } else {
             resolve_role(snap, Some(&conn), &namespace)
         };
@@ -1584,6 +1660,10 @@ impl IrisTools {
             IdentityTarget::AliasOfDefault
         } else {
             IdentityTarget::Member
+        };
+        let conn = match &alias_of_default {
+            Some(d) => as_alias_of_default(conn, d),
+            None => as_named_member(conn, matches!(id_target, IdentityTarget::Member)),
         };
         let identity = self.identity_for(&conn, name, id_target, wants_service);
         let route = exec::route_for_connection(

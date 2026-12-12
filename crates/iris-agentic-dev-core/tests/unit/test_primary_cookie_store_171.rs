@@ -7,7 +7,8 @@
 
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
 use iris_agentic_dev_core::iris::csp_session::{
-    all_logout_urls, shared_cookie_store, store_for_identity, store_for_primary,
+    all_logout_urls, password_fingerprint, primary_identity_key, shared_cookie_store,
+    store_for_identity, store_for_primary,
 };
 use iris_agentic_dev_core::iris::http::{call_client_ref, ClientKind, TlsSetting};
 use std::io::{BufRead, BufReader, Write};
@@ -16,24 +17,59 @@ use std::sync::Arc;
 
 #[test]
 fn one_store_per_endpoint_and_user() {
-    let a = store_for_primary("http://h171.example:52773", "alice");
+    let a = store_for_primary("http://h171.example:52773", "alice", "pw");
     assert!(Arc::ptr_eq(
         &a,
-        &store_for_primary("http://h171.example:52773/", "ALICE")
+        &store_for_primary("http://h171.example:52773/", "ALICE", "pw")
     ));
     assert!(!Arc::ptr_eq(
         &a,
-        &store_for_primary("http://h171.example:52773", "bob")
+        &store_for_primary("http://h171.example:52773", "bob", "pw")
     ));
     assert!(!Arc::ptr_eq(
         &a,
-        &store_for_primary("http://h171.example:52774", "alice")
+        &store_for_primary("http://h171.example:52774", "alice", "pw")
     ));
     assert!(!Arc::ptr_eq(&a, &shared_cookie_store()));
     assert!(!Arc::ptr_eq(
         &a,
         &store_for_identity("http://h171.example:52773|alice")
     ));
+}
+
+/// A second entry for the same account with another password gets a store of its own, so it
+/// never sends the session the first entry opened: IRIS answers the cookie before it reads the
+/// password, and the second entry would run as the account without knowing its password.
+#[test]
+fn another_password_for_the_same_account_gets_another_store() {
+    let right = store_for_primary("http://h172.example:52773", "alice", "right");
+    assert!(Arc::ptr_eq(
+        &right,
+        &store_for_primary("http://h172.example:52773", "alice", "right")
+    ));
+    assert!(!Arc::ptr_eq(
+        &right,
+        &store_for_primary("http://h172.example:52773", "alice", "wrong")
+    ));
+    assert!(!Arc::ptr_eq(
+        &right,
+        &store_for_primary("http://h172.example:52773", "alice", "")
+    ));
+}
+
+/// The key names the credential without holding it.
+#[test]
+fn the_store_key_does_not_hold_the_password() {
+    let key = primary_identity_key("http://h172.example:52773", "alice", "s3cret-172-pw");
+    assert!(!key.contains("s3cret-172-pw"), "{key}");
+    assert_eq!(
+        key,
+        primary_identity_key("http://h172.example:52773", "alice", "s3cret-172-pw")
+    );
+    assert_ne!(
+        password_fingerprint("s3cret-172-pw"),
+        password_fingerprint("s3cret-172-pX")
+    );
 }
 
 /// A listener that answers every request with a `CSPSESSIONID` cookie named for the user in
@@ -154,8 +190,8 @@ async fn the_per_call_client_of_a_connection_keeps_the_same_separation() {
     let (port, seen) = cookie_server();
     let (a, b) = (conn(port, "acct171c"), conn(port, "acct171d"));
     let tls = TlsSetting::default();
-    let ca = call_client_ref(&tls, &a.base_url, &a.username).unwrap();
-    let cb = call_client_ref(&tls, &b.base_url, &b.username).unwrap();
+    let ca = call_client_ref(&tls, &a.base_url, &a.username, &a.password).unwrap();
+    let cb = call_client_ref(&tls, &b.base_url, &b.username, &b.password).unwrap();
     get_as(ca, &a).await;
     get_as(cb, &b).await;
     get_as(ca, &a).await;
@@ -168,4 +204,47 @@ async fn the_per_call_client_of_a_connection_keeps_the_same_separation() {
             .is_some_and(|c| c.contains("SESSIONacct171c")),
         "{seen:?}"
     );
+}
+
+/// F3 (Frank's 1.7.2 review): the fingerprint is a keyed MAC with a documented algorithm, not std's
+/// unspecified `RandomState`. It is stable inside the process, differs for another password, holds
+/// no part of the password, and is a full-width tag, so two passwords do not collide by chance.
+#[test]
+fn the_password_fingerprint_is_a_full_width_keyed_tag() {
+    let a = password_fingerprint("fp-pw-172-a");
+    assert_eq!(a, password_fingerprint("fp-pw-172-a"));
+    assert_ne!(a, password_fingerprint("fp-pw-172-b"));
+    assert_eq!(a.len(), 64, "a 256-bit tag in hex: {a}");
+    assert!(a.bytes().all(|b| b.is_ascii_hexdigit()), "{a}");
+    assert!(!a.contains("fp-pw"), "{a}");
+    assert_ne!(
+        password_fingerprint(""),
+        password_fingerprint(" "),
+        "an empty password still has a tag of its own"
+    );
+}
+
+/// F4 (Frank's 1.7.2 review): a client is kept for the life of the process for each password an
+/// account is asked for, so a loop of `iris_add_server` plus `iris_reload_pool` with new passwords
+/// would grow without limit. An account gets at most 8 distinct passwords' clients; the same
+/// password again is the client it already has.
+#[test]
+fn an_account_holds_a_bounded_number_of_password_clients() {
+    let tls = TlsSetting::default();
+    let base = "http://h172-bound.example:52773";
+    let mut first = None;
+    for i in 0..8 {
+        let c = call_client_ref(&tls, base, "bound", &format!("pw-{i}")).expect("within the bound");
+        first.get_or_insert(c as *const _);
+    }
+    let again = call_client_ref(&tls, base, "bound", "pw-0").expect("a known password");
+    assert_eq!(
+        again as *const _,
+        first.unwrap(),
+        "the same password, the same client"
+    );
+    let err = call_client_ref(&tls, base, "bound", "pw-8").expect_err("a ninth password");
+    assert!(err.to_string().contains("TOO_MANY_CREDENTIALS"), "{err}");
+    // Another account is its own count.
+    assert!(call_client_ref(&tls, base, "other", "pw-0").is_ok());
 }

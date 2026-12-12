@@ -574,3 +574,21 @@ fn the_refusal_reports_the_line_number_and_the_line() {
         "the message must point at the line, got: {msg}"
     );
 }
+
+/// B2 (Frank's 1.7.2 review): the qualifier of an extended reference is skipped by quote, so a `|`
+/// or `]` inside its string does not move the name reader onto the wrong text.
+#[test]
+fn extended_reference_qualifier_with_a_delimiter_in_a_string_still_yields_the_name() {
+    for code in [
+        r#"set x=^|"a|b"|ROUTINE"#,
+        r#"set x=^["a]b"]ROUTINE"#,
+        r#"set x=^|"a""|b"|ROUTINE"#,
+        r#"set x=^["a""]b"]ROUTINE"#,
+    ] {
+        assert!(
+            extract_globals_for_tests(code).contains(&"ROUTINE".to_string()),
+            "{code}: {:?}",
+            extract_globals_for_tests(code)
+        );
+    }
+}

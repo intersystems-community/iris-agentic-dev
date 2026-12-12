@@ -1556,6 +1556,12 @@ pub fn unit_test_root_problem(output: &str) -> Option<String> {
     ))
 }
 
+/// Whether a compile run in the IRIS terminal (docker exec or SSH) reported an error. The
+/// compiler writes `ERROR #5351: ...` under `enuw` and `エラー #5351: ...` under `jpuw`.
+pub fn terminal_compile_failed(output: &str) -> bool {
+    output.contains("ERROR") || output.contains("エラー")
+}
+
 /// The `docker` arguments that read `WebServer=` from `cpf` inside `container`, or the reason the
 /// name is refused. The name is checked like every other `docker exec` path's, and `--` ends the
 /// options, so a configured name that docker would read as an option never reaches it (T221).
@@ -3774,7 +3780,11 @@ impl IrisTools {
         // still reload, and discovery below returns the IRIS_HOST server.
         let chosen = snap.file_chooses_connection();
         let conn_result = if chosen {
-            crate::iris::workspace_config::workspace_config_to_connection(&cfg, "USER")
+            crate::iris::workspace_config::workspace_config_to_connection_as(
+                &cfg,
+                "USER",
+                snap.connection_file_trusted(),
+            )
         } else {
             crate::iris::workspace_config::export_tool_lists(&cfg);
             None
@@ -3847,13 +3857,15 @@ impl IrisTools {
     fn http_client(&self) -> Result<&reqwest::Client, McpError> {
         let conn = self.target().ok().and_then(|t| t.primary.conn.clone());
         match conn {
-            Some(c) => crate::iris::http::call_client_ref(&c.tls, &c.base_url, &c.username)
-                .map_err(|e| {
-                    McpError::internal_error(
-                        format!("could not build the HTTP client for {}: {e}", c.base_url),
-                        None,
-                    )
-                }),
+            Some(c) => {
+                crate::iris::http::call_client_ref(&c.tls, &c.base_url, &c.username, &c.password)
+                    .map_err(|e| {
+                        McpError::internal_error(
+                            format!("could not build the HTTP client for {}: {e}", c.base_url),
+                            None,
+                        )
+                    })
+            }
             None => Ok(&self.client),
         }
     }
@@ -3864,14 +3876,19 @@ impl IrisTools {
         &self,
         conn: &IrisConnection,
     ) -> Result<Arc<reqwest::Client>, McpError> {
-        crate::iris::http::call_client_ref(&conn.tls, &conn.base_url, &conn.username)
-            .map(|c| Arc::new(c.clone()))
-            .map_err(|e| {
-                McpError::internal_error(
-                    format!("could not build the HTTP client for {}: {e}", conn.base_url),
-                    None,
-                )
-            })
+        crate::iris::http::call_client_ref(
+            &conn.tls,
+            &conn.base_url,
+            &conn.username,
+            &conn.password,
+        )
+        .map(|c| Arc::new(c.clone()))
+        .map_err(|e| {
+            McpError::internal_error(
+                format!("could not build the HTTP client for {}: {e}", conn.base_url),
+                None,
+            )
+        })
     }
 
     fn record_call(&self, tool: &str, success: bool) {
@@ -4010,7 +4027,11 @@ impl IrisTools {
             let counter = self.iris_audit_counter.clone();
             if let Some(iris_conn) = conn.clone() {
                 tokio::task::spawn(async move {
-                    let client = match iris_conn.client(crate::iris::http::ClientKind::Raw) {
+                    // In the connection's CSP session, like the call it records. A client with no
+                    // jar sent each of the generator's requests without `CSPSESSIONID`, and IRIS
+                    // opened a session for every one that nothing ended: on a Concurrent User key,
+                    // a license unit each until the web app's timeout.
+                    let client = match iris_conn.client(crate::iris::http::ClientKind::Call) {
                         Ok(c) => c,
                         Err(e) => {
                             tracing::warn!("iris_audit: failed to build HTTP client: {e}");
@@ -4224,7 +4245,7 @@ impl IrisTools {
                 return match result {
                     Ok(output) => {
                         let trimmed = output.trim().to_string();
-                        let success = !trimmed.contains("ERROR");
+                        let success = !terminal_compile_failed(&trimmed);
                         let mut resp = serde_json::json!({
                             "success": success,
                             "target": p.target,
@@ -4300,6 +4321,14 @@ impl IrisTools {
                     .map(|cls| format!("{}.cls", cls))
                     .filter(|_| !is_routine_file)
                     .unwrap_or(file_name);
+                // A class may not lay its storage over a code-storage or blocklisted global; a
+                // fixed rule, whatever the compile-time switch says.
+                if let Some(err) =
+                    crate::tools::target::storage_globals_refusal(&doc_name, &content)?
+                {
+                    self.record_call("iris_compile", false);
+                    return err_result(err);
+                }
                 // Compile-time code execution gate, on the file and on every include it names
                 // that is already stored. A refusal is an error result.
                 if gate.on {
@@ -4342,12 +4371,11 @@ impl IrisTools {
                 // SetTextFromString NULL namespace bug).
                 let put_body: serde_json::Value =
                     crate::iris::http::json_or_default(put_resp).await;
-                if let Some(errs) = put_body["status"]["errors"].as_array() {
-                    if !errs.is_empty() {
-                        let msg = errs[0]["error"].as_str().unwrap_or("Upload failed");
-                        self.record_call("iris_compile", false);
-                        return err_json("UPLOAD_FAILED", msg);
-                    }
+                // Both places IRIS reports a failed upload: `status.errors`, and `result.status`
+                // on a 200 with empty errors (2026.2), as `iris_doc` reads them.
+                if let Some(msg) = crate::iris::connection::check_atelier_put_errors(&put_body) {
+                    self.record_call("iris_compile", false);
+                    return err_json("UPLOAD_FAILED", &msg);
                 }
                 // The upload put the class in the dictionary, so its `Extends` is now readable
                 // there. A superclass IRIS would compile with it is refused (FR-015a); the class
@@ -4659,16 +4687,12 @@ impl IrisTools {
         // classes which never existed in a fresh iris session, causing false "no test classes"
         // errors; HTTP path with /verbose=1 is reliable and works with or without docker).
         let path_label = "http";
-        // The agent's tests run as the service account; the namespace check, the superclass probe
-        // and the monitor's report and stop are iad's own code and run as the connection's user.
+        // The agent's tests run as the service account, and so do the monitor's start, report and
+        // stop. On a docker leg a connection's "own user" is the container's OS user, and the
+        // monitor's state is system-wide, so a report or stop as that user would read and end a
+        // monitor the account could not touch. The namespace check and the superclass probe are
+        // read-only and go over the connection's own HTTP client.
         let cx = match self.exec_context() {
-            Ok(cx) => cx,
-            Err(e) => {
-                self.record_call("iris_test", false);
-                return exec_refused(e);
-            }
-        };
-        let primary = match self.primary_exec_context() {
             Ok(cx) => cx,
             Err(e) => {
                 self.record_call("iris_test", false);
@@ -4726,6 +4750,7 @@ impl IrisTools {
 
         // coverage=true: start the monitor before the test run so it instruments execution.
         // We start here (before run_output), then report+stop after parsing test results.
+        let mut coverage_start_failed: Option<serde_json::Value> = None;
         if p.coverage == Some(true) {
             let pkg = p
                 .pattern
@@ -4747,9 +4772,13 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            // Ignore start errors — if monitor fails, coverage will return zeros/error
-            // but the test run itself should still proceed.
-            let _ = coverage::handle_iris_coverage(&cx, &start_params).await;
+            // A start that fails does not stop the test run. The failure is the `coverage` field
+            // of the response, and the monitor is left alone: it may be another session's, and a
+            // report or a stop would read it and end it.
+            let started = coverage::handle_iris_coverage(&cx, &start_params).await;
+            if started["started"] != serde_json::json!(true) {
+                coverage_start_failed = Some(started);
+            }
         }
 
         // Try HTTP (execute_via_generator) first. Fall back to docker exec if:
@@ -4981,7 +5010,9 @@ impl IrisTools {
 
         // coverage=true: report from the monitor that was started before the test run.
         // The start happened above (before run_output); now collect and stop.
-        let coverage_result = if p.coverage == Some(true) {
+        let coverage_result = if let Some(failed) = coverage_start_failed {
+            Some(failed)
+        } else if p.coverage == Some(true) {
             let pkg = p
                 .pattern
                 .rsplit_once('.')
@@ -5002,7 +5033,7 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            let cov = coverage::handle_iris_coverage(&primary, &report_params).await;
+            let cov = coverage::handle_iris_coverage(&cx, &report_params).await;
             // Stop the monitor now that data is collected.
             let stop_params = coverage::IrisCoverageParams {
                 mode: "stop".to_string(),
@@ -5015,7 +5046,7 @@ impl IrisTools {
                 cobertura_path: None,
                 confirm: false,
             };
-            let _ = coverage::handle_iris_coverage(&primary, &stop_params).await;
+            let _ = coverage::handle_iris_coverage(&cx, &stop_params).await;
             Some(cov)
         } else {
             None
@@ -6605,10 +6636,20 @@ Methods:
         bundled_available: usize,
         synthesized_available: usize,
         searched: bool,
+        unread: Option<&str>,
     ) -> (serde_json::Value, String) {
         use crate::skills::bundled;
         let mut sources = bundled::sources_json(bundled_available, synthesized_available, searched);
         let mut note = bundled::searched_note(bundled_available, synthesized_available, searched);
+        // A server was there and the read failed: say why, not "no IRIS connection".
+        if let (false, Some(why)) = (searched, unread) {
+            sources["synthesized"]["note"] =
+                serde_json::json!(format!("^SKILLS not searched: {why}"));
+            note = format!(
+                "Searched {bundled_available} bundled skills. The synthesized (^SKILLS) source \
+                 was not searched: {why}"
+            );
+        }
         if let Some(skipped) = self.server_leg_skipped() {
             let why = skipped["message"]
                 .as_str()
@@ -6625,24 +6666,28 @@ Methods:
         (sources, note)
     }
 
-    /// Read every `^SKILLS` entry. Returns `(entries, searched)` — `searched` is
-    /// false when there is no IRIS connection or the global could not be read, so
-    /// callers can say "I did not look there" instead of implying "nothing there".
-    async fn synthesized_skills(&self) -> Result<(Vec<serde_json::Value>, bool), McpError> {
+    /// Read every `^SKILLS` entry: the entries, whether the source was searched, and, when it
+    /// was not although a server was there, why. `searched` is false when there is no IRIS
+    /// connection or the global could not be read, so callers can say "I did not look there"
+    /// instead of implying "nothing there".
+    async fn synthesized_skills(
+        &self,
+    ) -> Result<(Vec<serde_json::Value>, bool, Option<String>), McpError> {
         // The policy refused this call's server leg (or the configuration does not parse): the
         // server is not asked, and the answer says it was not (R2b).
         if self.server_leg_skipped().is_some() {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), false, None));
         }
         let Some(iris) = self.target_conn_opt()? else {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), false, None));
         };
-        let ns = crate::tools::skills_tools::skills_namespace();
+        let ns = skills_tools::skills_namespace();
+        let unread = |why: String| (Vec::new(), false, Some(why));
         // Atelier SQL first: `%Library.Global_Get` returns each node with its reference and raw
         // value, so no scratch class and no docker terminal is needed. The terminal was the only
         // path before, and when it failed the synthesized source went missing (CI on 2025.3).
         let client = self.conn_client(&iris)?;
-        if let Ok(resp) = iris
+        match iris
             .query(
                 "SELECT Name, Value FROM %Library.Global_Get(?, '^SKILLS')",
                 vec![serde_json::json!(ns)],
@@ -6651,21 +6696,32 @@ Methods:
             )
             .await
         {
-            if let Some(rows) = resp["result"]["content"].as_array() {
-                return Ok((
-                    crate::tools::skills_tools::skill_entries_from_global_rows(rows),
-                    true,
-                ));
+            Ok(resp) => {
+                return Ok(match resp["result"]["content"].as_array() {
+                    Some(rows) => (
+                        skills_tools::skill_entries_from_global_rows(rows),
+                        true,
+                        None,
+                    ),
+                    None => unread("IRIS answered the ^SKILLS read with no rows".into()),
+                })
             }
+            // IRIS answered and refused: said, never read around through the terminal.
+            Err(e) if !skills_tools::atelier_absent(&e) => {
+                return Ok(unread(format!("IRIS refused the ^SKILLS read: {e}")))
+            }
+            Err(_) => {}
         }
         // A server without Atelier REST (docker_only): read ^SKILLS through the terminal.
-        let code = crate::tools::skills_tools::synthesized_skills_terminal_code();
-        let entries = iris.execute(code, &ns).await.ok().and_then(|output| {
-            crate::tools::skills_tools::skill_entries_from_terminal_output(&output)
-        });
-        Ok(match entries {
-            Some(entries) => (entries, true),
-            None => (Vec::new(), false),
+        let code = skills_tools::synthesized_skills_terminal_code();
+        Ok(match iris.execute(code, &ns).await {
+            Ok(output) => match skills_tools::skill_entries_from_terminal_output(&output) {
+                Some(entries) => (entries, true, None),
+                None => unread("the terminal's ^SKILLS read printed no skill list".into()),
+            },
+            Err(e) => unread(format!(
+                "^SKILLS could not be read through the terminal either: {e}"
+            )),
         })
     }
 
@@ -6679,11 +6735,15 @@ Methods:
 
         // Internal-tier skills stay reachable through skill_describe but are not advertised.
         let bundled_skills = bundled::advertised(&bundled::load_bundled_skills());
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
         let merged = bundled::merge_sources(&bundled_skills, &synth);
         let skills: Vec<serde_json::Value> = merged.iter().map(|m| m.to_json()).collect();
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
 
         ok_json(serde_json::json!({
             "skills": skills,
@@ -6711,7 +6771,7 @@ Methods:
             return ok_json(serde_json::json!({"success": true, "skill": skill}));
         }
 
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
         if let Some(entry) = synth.iter().find(|e| e["name"] == p.name.as_str()) {
             let mut skill = entry.clone();
             if let Some(obj) = skill.as_object_mut() {
@@ -6724,8 +6784,12 @@ Methods:
         }
 
         // FR-004: never a bare miss — say where we looked.
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
         err_result(serde_json::json!({
             "success": false,
             "error_code": "NOT_FOUND",
@@ -6747,7 +6811,7 @@ Methods:
         use crate::skills::bundled;
 
         let bundled_skills = bundled::advertised(&bundled::load_bundled_skills());
-        let (synth, synth_searched) = self.synthesized_skills().await?;
+        let (synth, synth_searched, synth_unread) = self.synthesized_skills().await?;
 
         let terms = bundled::query_terms(&p.query);
         let mut scored: Vec<(serde_json::Value, u32)> = Vec::new();
@@ -6807,8 +6871,12 @@ Methods:
         scored.truncate(p.top_k);
         let results: Vec<serde_json::Value> = scored.into_iter().map(|(v, _)| v).collect();
 
-        let (sources, note) =
-            self.sources_and_note(bundled_skills.len(), synth.len(), synth_searched);
+        let (sources, note) = self.sources_and_note(
+            bundled_skills.len(),
+            synth.len(),
+            synth_searched,
+            synth_unread.as_deref(),
+        );
         ok_json(serde_json::json!({
             "query": p.query,
             "results": results,
@@ -7328,7 +7396,7 @@ Methods:
     }
 
     #[tool(
-        description = "Manage the learning agent skill registry. action=list returns all skills, action=describe returns one skill, action=search finds skills by keyword, action=forget removes a skill, action=propose mines recent tool calls and synthesizes a new skill (requires ≥5 calls). forget is a destructive action (requires IRIS_DESTRUCTIVE_TOOLS_ENABLED=1).",
+        description = "Manage the learning agent skills synthesized into the IRIS ^SKILLS global. Bundled skills such as objectscript-guardrails are not here: read them with skill_describe or skill_search. action=list returns all ^SKILLS entries, action=describe returns one, action=search finds skills by keyword, action=forget removes a skill, action=propose mines recent tool calls and synthesizes a new skill (requires ≥5 calls). forget is a destructive action (requires IRIS_DESTRUCTIVE_TOOLS_ENABLED=1).",
         output_schema = output_schemas::oneof_output_schema::<SkillResponse>()
     )]
     async fn skill(
@@ -8760,6 +8828,26 @@ Methods:
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty());
+        // Docker's own rule for a name, before anything is written: the name goes into the
+        // operator's notices and into a `docker exec` argument.
+        if let Some(c) = container {
+            if let Err(message) = crate::iris::connection::validate_container_name(c) {
+                return err_result(serde_json::json!({
+                    "error_code": "INVALID_CONTAINER",
+                    "message": message
+                }));
+            }
+        }
+
+        if servers_config::reserved_name(&p.name) {
+            return err_result(serde_json::json!({
+                "error_code": "NAME_CONFLICT",
+                "message": format!(
+                    "'{}' is a name iad keeps for the default connection. Pick another name.",
+                    p.name
+                )
+            }));
+        }
 
         // A name the Server Manager already uses would be read as that profile (and be handed its
         // password): refuse it, a fixed rule (spec 141, FR-023).
@@ -8896,6 +8984,20 @@ Methods:
         });
         if password_cleared {
             response["password_cleared"] = serde_json::json!(true);
+        }
+        if let Some(c) = container {
+            // The container is data this call wrote, and a docker exec fallback through it runs
+            // as the container's OS user without a password: it is inert until the operator
+            // names it for this server.
+            response["container_inert"] = serde_json::json!(true);
+            response["container_note"] = serde_json::json!(format!(
+                "Container '{c}' is saved but not used: only the operator can approve a \
+                 container for a server, and the service account its docker exec runs as \
+                 (`[policy.{}] container` and `serviceUsername` in their configuration, then a \
+                 restart). The entry has to name the same account. Until then calls to this \
+                 server use HTTP only.",
+                p.name
+            ));
         }
         if let Some(user) = service_username {
             response["service_username"] = serde_json::json!(user);
@@ -10216,7 +10318,7 @@ impl ServerHandler for IrisTools {
             .with_instructions(
                 "iris-agentic-dev: composable MCP tools for ObjectScript and IRIS development. \
                  Before writing or editing any ObjectScript code (.cls/.mac/.int), call \
-                 skill(action=\"describe\") for objectscript-guardrails and objectscript-review \
+                 skill_describe for objectscript-guardrails and objectscript-review \
                  and follow their checklists — this includes Storage block handling. \"Save\" and \
                  \"compile\" mean the IRIS server, not just disk: iris_compile only recompiles \
                  source IRIS already has stored — it never reads local files. After editing a \

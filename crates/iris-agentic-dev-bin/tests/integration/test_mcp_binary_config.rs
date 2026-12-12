@@ -1033,7 +1033,7 @@ fn config_rewritten_twice_in_one_process_moves_the_gate_both_ways() {
     std::fs::write(
         home.path().join(".iris-agentic-dev.toml"),
         format!(
-            "[[trust]]\npath = {:?}\nformat = 1\nsettings = [\n  'connection = \"http://localhost:52780\"',\n  'connection.namespace = \"USER\"',\n  'write_tools_enabled = true',\n]\n",
+            "[[trust]]\npath = {:?}\nformat = 1\nsettings = [\n  'connection = \"http://localhost:52780\"',\n  'connection.credentials = \"http://localhost:52780\"',\n  'connection.namespace = \"USER\"',\n  'write_tools_enabled = true',\n]\n",
             std::fs::canonicalize(&cfg).unwrap().to_string_lossy()
         ),
     )

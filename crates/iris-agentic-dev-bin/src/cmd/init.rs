@@ -82,6 +82,12 @@ impl InitCommand {
             println!("✓ Created {}", config_path.display());
             println!("  container = \"{}\"", suggested_container);
             println!("  namespace = \"USER\"");
+            // A project file's container is a loosening setting: iad sets it aside until the
+            // operator trusts the file.
+            println!(
+                "  iad uses this container once you run `iris-agentic-dev trust` in {}",
+                workspace.display()
+            );
         }
         Ok(())
     }

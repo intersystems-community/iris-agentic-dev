@@ -63,6 +63,9 @@ struct Member {
     /// The connection with its secrets, and the credentials held back, once the first request
     /// asked for them. Set at most once, then reused.
     resolved: std::sync::OnceLock<ResolvedMember>,
+    /// What is held back and known without a keychain read, listed from the first listing on: a
+    /// `servers.json` container the operator has not approved.
+    notices: Vec<crate::iris::config_sources::SetAsideItem>,
 }
 
 struct ResolvedMember {
@@ -76,6 +79,7 @@ impl Member {
             shell: Arc::new(conn),
             resolver: None,
             resolved: std::sync::OnceLock::new(),
+            notices: Vec::new(),
         }
     }
 
@@ -155,10 +159,13 @@ impl ConnectionPool {
         let mut items: Vec<_> = self
             .instances
             .values()
-            .filter_map(|m| m.resolved.get())
-            .flat_map(|r| r.withheld.iter().cloned())
+            .flat_map(|m| {
+                let resolved = m.resolved.get().into_iter().flat_map(|r| r.withheld.iter());
+                m.notices.iter().chain(resolved).cloned()
+            })
             .collect();
         items.sort_by(|a, b| a.id.cmp(&b.id));
+        items.dedup_by(|a, b| a.id == b.id);
         items
     }
 
@@ -196,6 +203,7 @@ impl ConnectionPool {
                         &crate::iris::csp_session::store_for_primary(
                             &conn.base_url,
                             &conn.username,
+                            &conn.password,
                         ),
                         // The mode query answers only an account that signed in.
                         mode != SystemMode::Unknown,
@@ -387,6 +395,14 @@ impl ConnectionPoolBuilder {
             ..Member::complete(conn)
         };
         self.push(name, member, is_default, source);
+    }
+
+    /// List `item` as held back for the member `name` from the first listing on, with no secret
+    /// read. A name the builder does not hold (a duplicate that lost) takes nothing.
+    pub fn add_notice(&mut self, name: &str, item: crate::iris::config_sources::SetAsideItem) {
+        if let Some((_, m)) = self.instances.iter_mut().find(|(n, _)| n == name) {
+            m.notices.push(item);
+        }
     }
 
     fn push(&mut self, name: String, member: Member, is_default: bool, source: &str) {
@@ -631,6 +647,89 @@ pub fn native_password_in(
     NativePassword::default()
 }
 
+/// The container of a `servers.json` entry that the operator approved, and the set-aside item for
+/// one that was not. A container in the file is data any caller of `iris_add_server` can write, and
+/// the docker leg it opens runs as the container's OS user without checking a password.
+///
+/// The approval is the container *and* the service account that container's docker leg runs as
+/// (`[policy.<server>] container` and `serviceUsername`), and the entry has to name both. A
+/// container alone left the account to the entry: `iris_add_server` re-saves an existing name with
+/// no account (the guard then has nobody to log in, and the terminal runs as the OS user) or with
+/// another one, so an approval keyed by the server's name covered whatever the agent wrote next.
+fn approved_container<'a>(
+    name: &str,
+    entry: &'a crate::iris::servers_config::ServerEntry,
+    approved: Option<(&str, Option<&str>)>,
+) -> (
+    Option<&'a str>,
+    Option<crate::iris::config_sources::SetAsideItem>,
+) {
+    let named = entry
+        .container
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let Some(container) = named else {
+        return (None, None);
+    };
+    let account = entry
+        .service_username
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty());
+    // A name docker would read as an option never reaches a docker exec, approved or not.
+    let well_formed = crate::iris::connection::validate_container_name(container).is_ok();
+    let covered = well_formed
+        && matches!(
+            approved,
+            Some((c, Some(u))) if c == container && account == Some(u)
+        );
+    if covered {
+        return (Some(container), None);
+    }
+    // `container` and `name` are text an agent saved with `iris_add_server`; the notice reaches
+    // the operator as iad's own words, so both are printed quoted (a newline shows as `\n`).
+    let (q_name, q_container) = (quote_for_notice(name), format!("{container:?}"));
+    let reason = if well_formed {
+        "the container was saved in servers.json, where iris_add_server writes it; a docker exec \
+         fallback runs as the container's OS user and checks no password, so only the operator \
+         can open it, for the service account the operator names"
+    } else {
+        "the container name is not a docker container name (letters, digits, _ . -, starting \
+         with a letter or digit), so it is never used, whatever the operator's file says"
+    };
+    let item = crate::iris::config_sources::SetAsideItem {
+        id: format!("{name}:container"),
+        part: None,
+        kind: crate::iris::config_sources::SetAsideKind::OperatorOnly,
+        setting: format!("servers.json container = {q_container}"),
+        server: Some(name.to_string()),
+        file: None,
+        reason: reason.to_string(),
+        lift: format!(
+            "the operator names container {q_container} and the service account it runs as for \
+             server {q_name} in the operator configuration (`[policy.{q_name}] container` and \
+             `serviceUsername`, see docs/connecting.md), the entry names the same account, and \
+             iad restarts"
+        ),
+    };
+    (None, Some(item))
+}
+
+/// A server name as a notice prints it: bare when it is a TOML bare key, else quoted with its
+/// control characters escaped. `[policy.lab]` stays readable and `[policy."a\nb"]` is still valid.
+fn quote_for_notice(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    if bare {
+        name.to_string()
+    } else {
+        format!("{name:?}")
+    }
+}
+
 /// Give a pool member its own restricted account and container (spec 141, R2).
 ///
 /// The service password is iad's own keychain item for the account at this connection's endpoint
@@ -736,7 +835,7 @@ pub fn load_pool_with_fleet(fleet: crate::iris::workspace_config::FleetConfig) -
     )
 }
 
-fn load_pool_from_fleet(
+pub fn load_pool_from_fleet(
     native_cfg: crate::iris::servers_config::ServersConfig,
     profiles: Vec<crate::iris::server_manager::ServerManagerProfile>,
     fleet: crate::iris::workspace_config::FleetConfig,
@@ -748,7 +847,18 @@ fn load_pool_from_fleet(
 
     // ── Source 1: iad-native servers.json ────────────────────────────────────
     let native_default = native_cfg.default.clone();
+    let operate = fleet.mode.as_deref() == Some("operate");
     for (name, entry) in &native_cfg.servers {
+        // Names the operator's rows stand on: `default`, `_env` and an operator `[instance.*]`. An
+        // entry saved under one would load first and take its `[policy.<name>]` rows.
+        if crate::iris::servers_config::reserved_name(name)
+            || (operate && fleet.operator_instances.contains(name))
+        {
+            tracing::warn!(
+                "INVALID_CONFIG: servers.json entry '{name}' skipped: the name is the operator's own"
+            );
+            continue;
+        }
         let is_default = native_default.as_deref() == Some(name.as_str());
         let mut conn = match native_connection(name, entry) {
             Ok(c) => c,
@@ -757,11 +867,19 @@ fn load_pool_from_fleet(
                 continue;
             }
         };
-        name_service_account(
-            &mut conn,
-            entry.service_username.as_deref(),
-            entry.container.as_deref(),
-        );
+        // A container the entry names is the entry's own say-so, and `iris_add_server` writes it.
+        // It is used only where the operator file names the same one for this server.
+        let approved = fleet.approved_containers.get(name).map(|c| {
+            (
+                c.as_str(),
+                fleet
+                    .approved_service_accounts
+                    .get(name)
+                    .map(String::as_str),
+            )
+        });
+        let (container, container_withheld) = approved_container(name, entry, approved);
+        name_service_account(&mut conn, entry.service_username.as_deref(), container);
         let (member, entry, profiles) = (name.clone(), entry.clone(), profiles.clone());
         builder.add_deferred(name.clone(), conn, is_default, "iad-native", move |conn| {
             let found = native_password_in(&member, &entry, &profiles);
@@ -775,6 +893,9 @@ fn load_pool_from_fleet(
             fill_service_password(conn, &member, plaintext_service_password);
             found.withheld.into_iter().collect()
         });
+        if let Some(item) = container_withheld {
+            builder.add_notice(name, item);
+        }
     }
 
     // ── Source 2: VS Code / Cursor Server Manager settings.json ──────────────
@@ -812,7 +933,9 @@ fn load_pool_from_fleet(
                     name_service_account(
                         &mut conn,
                         inst.service_username.as_deref(),
-                        inst.container.as_deref(),
+                        inst.container
+                            .as_deref()
+                            .filter(|_| !fleet.untrusted_containers.contains(name)),
                     );
                     let (member, plaintext) = (name.clone(), inst.service_password.clone());
                     builder.add_deferred(name.clone(), conn, false, "fleet", move |conn| {

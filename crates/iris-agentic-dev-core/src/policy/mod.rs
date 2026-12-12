@@ -10,4 +10,5 @@ pub mod env_gate;
 pub mod gate;
 pub mod patterns;
 pub mod refusal;
+pub mod storage_globals_gate;
 pub mod system_blocklist_gate;

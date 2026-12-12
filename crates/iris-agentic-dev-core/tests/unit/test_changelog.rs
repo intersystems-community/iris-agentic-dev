@@ -190,3 +190,20 @@ fn links_are_made_absolute_and_code_is_left_alone() {
         )
     );
 }
+
+/// vsce stores `CHANGELOG.md` lower-cased in the .vsix, and the Marketplace tab reads it from
+/// there. A `.vscodeignore` line or a packaging change that dropped it would leave the tab empty
+/// with every other test green, so the release build looks inside the package it built.
+#[test]
+fn the_release_build_checks_the_vsix_carries_the_changelog() {
+    let ignore = read("vscode-iris-agentic-dev/.vscodeignore");
+    assert!(
+        !ignore.to_lowercase().contains("changelog"),
+        ".vscodeignore must not drop CHANGELOG.md"
+    );
+    let release = read(".github/workflows/release.yml");
+    assert!(
+        release.contains("extension/changelog.md"),
+        "release.yml must check the built .vsix for extension/changelog.md"
+    );
+}
