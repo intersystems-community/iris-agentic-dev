@@ -820,8 +820,8 @@ impl IrisTools {
             Ok(r) if r.status().is_success() => "ok".to_string(),
             Ok(r) => format!(
                 "denied (HTTP {}): the account cannot log in to /api/atelier. It needs \
-                 %Development:USE (the application's resource) and password authentication on the \
-                 application",
+                 %Development:USE (where IRIS splits it, as 2026.3 does, %Development_IDE:USE), the \
+                 application's resource, and password authentication on the application",
                 r.status().as_u16()
             ),
             Err(_) => "unreachable".to_string(),
