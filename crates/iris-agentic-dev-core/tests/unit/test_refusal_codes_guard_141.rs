@@ -50,7 +50,15 @@ const IRREGULAR: [&str; 6] = [
 
 /// Emitted codes that look like refusals and are not: an input error, a missing capability, a
 /// failure inside IRIS, or a server error. Each carries the reason.
-const NOT_REFUSALS: [(&str, &str); 10] = [
+const NOT_REFUSALS: [(&str, &str); 12] = [
+    (
+        "STORAGE_MAP_VERSION_CONFLICT",
+        "iris_storage_map: the class changed since the caller read it; nothing was written",
+    ),
+    (
+        "STORAGE_MAP_WRITER_MISMATCH",
+        "iris_storage_map: IRIS stored something iad did not send, an iad bug; the write was undone",
+    ),
     (
         "CONFIRM_MISMATCH",
         "iris_admin: the token names another global, an input error",
@@ -248,4 +256,24 @@ fn the_two_codes_that_were_missing_now_carry_a_refusal() {
         let out = classify_refusal(body, "default", &[]);
         assert_eq!(out["refusal"]["kind"], kind, "{code}: {out}");
     }
+}
+
+/// A code in the list whose `describe` arm is missing or misspelled comes back with no `refusal`,
+/// and nothing else notices: on 2026-11-11 a rename in the arm list dropped
+/// `DOCKER_TERMINAL_LOGIN_REQUIRED` from `describe` while the list still held it.
+#[test]
+fn every_listed_refusal_code_is_classified() {
+    use iris_agentic_dev_core::policy::refusal::{classify_refusal, REFUSAL_CODES};
+    let unclassified: Vec<&str> = REFUSAL_CODES
+        .iter()
+        .copied()
+        .filter(|code| {
+            let body = serde_json::json!({"success": false, "error_code": code, "error": "x"});
+            classify_refusal(body, "default", &[])["refusal"]["kind"].is_null()
+        })
+        .collect();
+    assert!(
+        unclassified.is_empty(),
+        "listed but never classified: {unclassified:?}"
+    );
 }

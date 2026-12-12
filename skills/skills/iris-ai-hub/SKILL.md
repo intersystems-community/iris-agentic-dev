@@ -2,7 +2,7 @@
 name: iris-ai-hub
 tier: extra
 author: tdyar
-version: 0.2.1
+version: 0.2.2
 managed_by: iris-agentic-dev
 description: "IRIS AI Hub (%AI.* classes, EAP builds): where the upstream docs are and which file covers what, how to check them against the installed build, and the %AI.Agent / %AI.Tool / %AI.ToolSet / ConfigStore / Wallet / MCP server facts measured on 2026.3.0AI builds 139 and 154. Load when building or debugging AI Hub agents, tools, providers or MCP servers."
 source: >-
@@ -69,9 +69,9 @@ Each fact below has a live test, first run on build 139 and last run on Build 15
 
 - `%ConfigStore.Configuration` class methods: `Create(area, type, subtype, name, details)` (six optional args follow), `Get(fqn, .config)`, `GetDetails(fqn, .details, checkValid, resolveSecrets)`, `Delete(fqn)`. All return `%Status`. `fqn` is the dotted name, and an empty subtype drops out: `("AI","LLM","","openai")` is `AI.LLM.openai` (from Gabriel Ing's hackathon skills).
 - An LLM entry holds `model_provider`, `model` and `api_key` (from Gabriel Ing's hackathon skills). Create refuses an `openai` entry with no `api_key`.
-- On a fresh instance every `AI.LLM` Create fails with ERROR #26414 "No descriptor found for AI.LLM": the descriptor registry is empty. Run `Do ##class(%ConfigStore.DescriptorManager).RebuildRegistry()` once, then Create works. Seen on fresh 139 and 154 containers.
-- On 154, Create's `readResource` and `editResource` default to `$$$AdminConfigStoreResourceName`. On 139 they defaulted to empty.
-- Keep the key in the wallet: `%Wallet.Collection` `Create(name, {"UseResource":..,"EditResource":..})`, then `%Wallet.KeyValue` `Create("Coll.Key", {"Usage":"CUSTOM","Secret":{"api_key":..}})`, and put `"api_key": "secret://Coll.Key#api_key"` in the entry. `GetDetails(fqn, .d, 1, 1)` resolves it (from Gabriel Ing's hackathon skills).
+- On a fresh instance every `AI.LLM` Create fails with ERROR #26414 "No descriptor found for AI.LLM": the descriptor registry is empty. Run `Do ##class(%ConfigStore.DescriptorManager).RebuildRegistry()` once, then Create works.
+- On 154, Create's `readResource` and `editResource` default to `$$$AdminConfigStoreResourceName`.
+- Keep the key in the wallet: `%Wallet.Collection` `Create(name, {"UseResource":..,"EditResource":..})` (name: a letter or `%`, then letters, digits, `-`, `_`; `A.B` fails, #7209), then `%Wallet.KeyValue` `Create("Coll.Key", {"Usage":"CUSTOM","Secret":{"api_key":..}})`, and put `"api_key": "secret://Coll.Key#api_key"` in the entry. `GetDetails(fqn, .d, 1, 1)` resolves it (from Gabriel Ing's hackathon skills).
 - Wallet and ConfigStore writes work from USER. Only `Security.Resources` needs `%SYS`.
 
 ### Provider and agent

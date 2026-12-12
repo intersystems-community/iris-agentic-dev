@@ -23,6 +23,7 @@ fn policy(blocklist: &[&str], kill_allow: &[&str]) -> ConnectionPolicy {
         data_policy: Some(DataPolicy::Block),
         global_blocklist: blocklist.iter().map(|s| s.to_string()).collect(),
         data_policy_kill_allowlist: kill_allow.iter().map(|s| s.to_string()).collect(),
+        allow_dynamic_map_globals: false,
         iris_audit: false,
     }
 }
@@ -616,7 +617,7 @@ async fn global_kill_refuses_an_invalid_name_before_it_checks_the_token() {
         GlobalKillParams {
             global: "ROUTINE(\"x\")".to_string(),
             server: None,
-            confirm_token: "anything".to_string(),
+            confirm_token: "bogus".to_string(),
             iris: unreachable_conn(),
             client: Arc::new(reqwest::Client::new()),
         },

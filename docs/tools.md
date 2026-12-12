@@ -74,6 +74,7 @@ about it.
 | [`iris_database_list`](#iris_database_list)                                                                                                      | Administration            |
 | [`iris_mirror_status`](#iris_mirror_status)                                                                                                      | Administration            |
 | [`iris_system_performance`](#iris_system_performance) 🔒                                                                                         | Administration            |
+| [`iris_storage_map`](#iris_storage_map) 🔒 ☠                                                                                                     | Administration            |
 | [`iris_database_stats`](#iris_database_stats)                                                                                                    | Administration            |
 | [`journal_search`](#journal_search)                                                                                                              | Administration            |
 | [`query_audit_log`](#query_audit_log)                                                                                                            | Administration            |
@@ -1974,6 +1975,75 @@ global layout, extents, and index locations.
 | `class`     | string | —                | **Required.** Class name       |
 | `namespace` | string | the connection's | Namespace to query             |
 | `server`    | string | —                | Named server; omit for default |
+
+### `iris_storage_map`
+
+The model, the write path, the error codes and the IRIS behaviour each check is based on are in
+[storage-maps.md](storage-maps.md).
+
+Read, visualize, and edit the data maps in a class's Storage block. Actions: `read` (return
+model), `diagram` (render Mermaid), `uses` (find classes using a global), `compare` (check
+against live data), `preview` (show data through a proposed map), `propose` (draft a map from
+live data), `check` (validate in a scratch class), `edit` (modify a map), `replace` (replace
+entire map).
+
+`diagram` also returns `markdown`: the class's storage as one Markdown document, with each
+map's global layout (for example `^Pkg.ThingI({City},{ID})`), its subscripts, its fields with
+node, delimiter, piece and format, the row ID, the facts `read` derives, and the map's Mermaid
+flowchart. Default storage is listed as its node slots.
+
+`check` builds the class's map, or the `model` given for the map `map` names, runs the global and
+map-code gates, and compiles it in a scratch class (`IrisDevTmp.Sm…`) that is deleted afterwards.
+The real class is never written, and compiling the copy writes nothing to the globals it names.
+A copy that does not compile answers `STORAGE_MAP_COMPILE_FAILED` with IRIS's errors and a plain
+explanation of each. Default storage is read-only here (`STORAGE_MAP_READ_ONLY`). `edit` applies path operations (`set`, `add`, `remove`, `move`) to the map, and `replace` writes a
+whole map from `model`; a `replace` that would remove elements lists them as
+`STORAGE_MAP_CONFIRM_REMOVAL` and writes only when repeated with `confirm_removal: true`. Both
+carry the `version` from `read`, and a class that changed since is `STORAGE_MAP_VERSION_CONFLICT`.
+A write checks the map, compiles it in a scratch copy, writes the class only if IRIS still holds the
+version iad read, reads it back, and compiles it; if that compile fails, iad puts the previous
+version back (`STORAGE_MAP_RESTORED`). Only the Storage block of the class changes. `compare` samples the map's global (at most `max_nodes` nodes, 5 seconds) and lists where the map
+and the data disagree: a field on a piece the data does not have, `$LIST` against delimited text, or
+a row node with values or sub-nodes no field reads. `preview` returns the rows a map (the stored one,
+or `model`) would give, read through a scratch copy; values are masked unless `include_values`,
+which needs `acknowledgePhi` under `dataPolicy = "allow"` and is refused under `block` and `redact`.
+Both run as the service account when one is set, and say so in `identity`. Before a write, iad also checks the data: a map that walks a level holding named nodes (a parent's
+`"EV"` node, or `"reserved"` among numeric IDs) is refused unless the walk skips them; an ID counter
+behind the highest stored ID is `STORAGE_MAP_ID_REUSE`, which `seed_counter: true` fixes by setting
+it; and a new index map over data with an empty index is `STORAGE_MAP_INDEX_UNBUILT`, which
+`build_indexes: true` fixes by building it (a destructive write, refused if the index range is in
+use). Through `iris_doc` those two are warnings, since it has no opt-ins.
+
+`propose` samples a global that has no map and drafts one in model JSON: the depth holding the most
+values is the row node, with one field per piece or `$LIST` element there and per named sub-node
+below it. `guesses` lists every element it had to guess. Nothing is written; rename the fields to
+the class's properties and pass the draft to `check` or `replace`. `propose` also looks for index globals
+beside the master (the ones named in `index_globals`, globals whose name starts with the master's, and
+literal first subscripts inside it) and links each to the master's row IDs and fields; the sections
+below say what it returns for them.
+
+| Parameter         | Type         | Default  | Notes                                                                                                                               |
+| ----------------- | ------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `action`          | string, enum | —        | `read`, `diagram`, `uses`, `compare`, `preview`, `propose`, `check`, `edit`, `replace`                                              |
+| `class`           | string       | —        | Class name (required for all except `uses`, `propose`); on `propose`, the class whose master map is the master, instead of `global` |
+| `map`             | string       | all maps | Map name; default all maps or master                                                                                                |
+| `global`          | string       | —        | Global name (required for `uses`; `propose` takes `global` or `class`)                                                              |
+| `index_globals`   | string array | —        | `propose` only: up to 8 index globals to link to the master (plain global names)                                                    |
+| `field_names`     | string array | —        | `propose` only, with `global`: property names by field position, for the drafts                                                     |
+| `namespaces`      | string array | —        | Other namespaces to search for `uses`                                                                                               |
+| `version`         | string       | —        | Map version from `read` (required for `edit`, `replace`)                                                                            |
+| `ops`             | object array | —        | Path operations for `edit`                                                                                                          |
+| `model`           | object       | —        | SqlMap object for `replace`, `check`, `preview`                                                                                     |
+| `confirm_removal` | boolean      | `false`  | Acknowledge removal on first `replace` call                                                                                         |
+| `seed_counter`    | boolean      | `false`  | Seed the ID counter (opt-in post-write action)                                                                                      |
+| `build_indexes`   | boolean      | `false`  | Build indexes after write (opt-in post-write action)                                                                                |
+| `include_values`  | boolean      | `false`  | Include data values (requires `acknowledgePhi`)                                                                                     |
+| `acknowledgePhi`  | boolean      | `false`  | Required with `include_values` (data policy)                                                                                        |
+| `max_nodes`       | integer      | `200`    | Maximum nodes for `compare`, `propose` (clamped 1–1000)                                                                             |
+| `max_rows`        | integer      | `50`     | Maximum rows for `preview` (clamped 1–1000)                                                                                         |
+| `namespace`       | string       | target   | Namespace for the operation                                                                                                         |
+| `server`          | string       | default  | Named server; omit for default                                                                                                      |
+| `confirm`         | boolean      | `false`  | Subject-server confirmation                                                                                                         |
 
 ### `compare_document`
 

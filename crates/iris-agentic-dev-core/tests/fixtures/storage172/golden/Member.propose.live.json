@@ -1,0 +1,145 @@
+{
+  "action": "propose",
+  "capped": false,
+  "draft": {
+    "data": {
+      "Field1": {
+        "delimiter": "\"^\"",
+        "name": "Field1",
+        "piece": "1"
+      },
+      "Field2": {
+        "delimiter": "\"^\"",
+        "name": "Field2",
+        "piece": "2"
+      },
+      "Field3": {
+        "delimiter": "\"^\"",
+        "name": "Field3",
+        "piece": "3"
+      }
+    },
+    "global": "^IadSm172Member",
+    "name": "Master",
+    "subscripts": [
+      {
+        "expression": "{ID}",
+        "level": 1
+      }
+    ],
+    "type": "data"
+  },
+  "draft_note": "a draft to check against real data: every name, delimiter and piece count is a guess from a sample",
+  "global": "^IadSm172Member",
+  "guesses": [
+    "/maps/Master/subscripts",
+    "/maps/Master/data/Field1",
+    "/maps/Master/data/Field2",
+    "/maps/Master/data/Field3"
+  ],
+  "index_candidates": {
+    "candidates": [],
+    "listing": "ok",
+    "not_examined": []
+  },
+  "limits": {
+    "node_cap": 200,
+    "stopped": [],
+    "time_cap_seconds": 5
+  },
+  "model_version": 1,
+  "namespace": "USER",
+  "not_inferred": [
+    "field names (Field1, Field2, ... are placeholders; rename them to the class's properties)",
+    "datatypes (they belong to the class's properties, not the map)",
+    "collations (whether the class compares text case-sensitively)",
+    "index maps (an index global such as ^X.x is not linked to this map)",
+    "conditions (a conditional map or an index that skips rows)",
+    "computed subscripts (levels produced by code, such as a $BIT chunk)",
+    "the ID counter (SqlIdExpression) and any row ID built from several parts",
+    "no index global found (looked for globals in USER whose names begin with ^IadSm172Member and sub-trees inside the master, and none exists, so no index was linked. If the master has an index in a global this search cannot name, give it in index_globals)"
+  ],
+  "not_inferred_detail": [
+    {
+      "what": "field names",
+      "why": "Field1, Field2, ... are placeholders; rename them to the class's properties"
+    },
+    {
+      "what": "datatypes",
+      "why": "they belong to the class's properties, not the map"
+    },
+    {
+      "what": "collations",
+      "why": "whether the class compares text case-sensitively"
+    },
+    {
+      "what": "index maps",
+      "why": "an index global such as ^X.x is not linked to this map unless it is named in index_globals"
+    },
+    {
+      "what": "conditions",
+      "why": "a conditional map or an index that skips rows"
+    },
+    {
+      "what": "computed subscripts",
+      "why": "levels produced by code, such as a $BIT chunk"
+    },
+    {
+      "what": "the ID counter",
+      "why": "SqlIdExpression is not read, and a row ID built from several parts is not inferred"
+    },
+    {
+      "what": "no index global found",
+      "why": "looked for globals in USER whose names begin with ^IadSm172Member and sub-trees inside the master, and none exists, so no index was linked. If the master has an index in a global this search cannot name, give it in index_globals"
+    }
+  ],
+  "shape": {
+    "cap": {
+      "nodes": 200,
+      "seconds": 5
+    },
+    "capped": false,
+    "data_states": {
+      "0": {
+        "11": 1
+      },
+      "1": {
+        "1": 3
+      }
+    },
+    "depths": {
+      "0": 1,
+      "1": 3
+    },
+    "formats": [
+      {
+        "delimiter": null,
+        "depth": 0,
+        "format": "plain",
+        "node": null,
+        "pieces": {
+          "max": 1,
+          "min": 1
+        }
+      },
+      {
+        "delimiter": "^",
+        "depth": 1,
+        "format": "delimited",
+        "node": null,
+        "pieces": {
+          "max": 3,
+          "min": 3
+        }
+      }
+    ],
+    "global": "^IadSm172Member",
+    "nodes_scanned": 4,
+    "numeric_subscripts": {
+      "1": 3
+    },
+    "sub_nodes": {},
+    "values": null
+  },
+  "success": true
+}
