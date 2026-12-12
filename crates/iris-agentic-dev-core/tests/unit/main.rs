@@ -134,6 +134,7 @@ mod test_isolation_141;
 mod test_journal_redact_141;
 mod test_journal_timeout_141;
 mod test_jpuw_error_prefix_234;
+mod test_jpuw_terminal_236;
 mod test_lazy_pool_141;
 mod test_lazy_secrets_141;
 mod test_lift_math;

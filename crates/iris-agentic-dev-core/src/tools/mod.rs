@@ -1556,6 +1556,12 @@ pub fn unit_test_root_problem(output: &str) -> Option<String> {
     ))
 }
 
+/// Whether a compile run in the IRIS terminal (docker exec or SSH) reported an error. The
+/// compiler writes `ERROR #5351: ...` under `enuw` and `エラー #5351: ...` under `jpuw`.
+pub fn terminal_compile_failed(output: &str) -> bool {
+    output.contains("ERROR") || output.contains("エラー")
+}
+
 /// The `docker` arguments that read `WebServer=` from `cpf` inside `container`, or the reason the
 /// name is refused. The name is checked like every other `docker exec` path's, and `--` ends the
 /// options, so a configured name that docker would read as an option never reaches it (T221).
@@ -4239,7 +4245,7 @@ impl IrisTools {
                 return match result {
                     Ok(output) => {
                         let trimmed = output.trim().to_string();
-                        let success = !trimmed.contains("ERROR");
+                        let success = !terminal_compile_failed(&trimmed);
                         let mut resp = serde_json::json!({
                             "success": success,
                             "target": p.target,
