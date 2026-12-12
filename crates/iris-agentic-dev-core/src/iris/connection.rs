@@ -1728,7 +1728,9 @@ pub fn strip_iris_banner(output: &str) -> String {
                 // IRIS 2026.2+ prints "Node: <hostname>, Instance: IRIS" on session connect.
                 // Without this, its embedded ':' gets misparsed as a name:code pair by
                 // callers like parse_status_response (e.g. "Node" became the production name).
-                || (trimmed.starts_with("Node: ") && trimmed.contains(", Instance:")))
+                || (trimmed.starts_with("Node: ") && trimmed.contains(", Instance:"))
+                // The same line under `jpuw`: "ノード: <hostname> インスタンス: IRIS".
+                || (trimmed.starts_with("ノード: ") && trimmed.contains(" インスタンス: ")))
         {
             continue;
         }
