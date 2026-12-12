@@ -190,14 +190,17 @@ GATES_CALL_AWK='
 # ends the script does (#167): an unconditional `exit`, an `exec <command>`
 # (it replaces the shell; `exec >log` only redirects), or a one-line
 # `if ...; then exit`. An indented `exit` sits inside a block and does not
-# end the scan. The call must be a top-level line (an indented one is
-# conditional) in the form GATES_CALL_AWK accepts, and its status must be
-# the script's: with <errexit> (husky runs its scripts under `sh -e`),
-# under `set -e` or a `-e` shebang, behind `exec`, followed by `|| exit`,
-# or as the last command. Other conditional exits (`[ -n "$CI" ] && exit
-# 0`, a multi-line if) are not recognized, and --probe-git is the proof
-# for them. When the call is there but does not count, GATES_WIRED_WHY
-# says why, as a phrase that follows the file's name.
+# end the scan. The call must be a top-level line in the form
+# GATES_CALL_AWK accepts, and its status must be the script's: with
+# <errexit> (husky runs its scripts under `sh -e`), under `set -e` or a
+# `-e` shebang, behind `exec`, followed by `|| exit`, or as the last
+# command. An indented call is conditional and counts only inside an if
+# block (not in a loop, case or function) behind `exec` or followed by
+# `|| exit` (#404): its refusal then ends the script, so no later command
+# replaces it. Other conditional exits (`[ -n "$CI" ] && exit 0`, a
+# multi-line if) are not recognized, and --probe-git is the proof for
+# them. When the call is there but does not count, GATES_WIRED_WHY says
+# why, as a phrase that follows the file's name.
 gates_calls_through() { # <file> <hook> [errexit]
     local out
     GATES_WIRED_WHY=""
@@ -209,13 +212,40 @@ gates_calls_through() { # <file> <hook> [errexit]
         /^set[ \t]+(-[a-zA-Z]*e|-o[ \t]+errexit)/ { ee = 1 }
         /^set[ \t]+(\+[a-zA-Z]*e|\+o[ \t]+errexit)/ { ee = 0 }
         /^exit([[:space:];]|$)/ { exit }
+        # Block depth: ifd counts open if blocks, blk any other block (a
+        # loop, case, function, { } group or subshell) a nested call may
+        # sit in. A nested call that counts (pend) still needs every if
+        # around it closed by a plain fi: `fi | cmd` or `fi &` runs the
+        # block in a subshell, where its exit ends only that subshell.
+        { ln = $0; sub(/[ \t]+#.*$/, "", ln) }
+        ln ~ /^[ \t]*if[ \t]/ && ln !~ /[; \t]fi[ \t]*;?$/ { ifd++ }
+        ln ~ /^[ \t]*fi([ \t;|&<>]|$)/ && ifd > 0 {
+            ifd--
+            if (pend && (ln ~ /(^|[^|])\|([^|]|$)/ || ln ~ /(^|[^&])&[ \t]*$/)) pend = 0
+            else if (pend && ifd == 0) { found = 1; exit }
+        }
+        ln ~ /^[ \t]*(while|until|for|case|select)[ \t]/ && ln !~ /[; \t](done|esac)[ \t]*;?$/ { blk++ }
+        ln ~ /^[ \t]*(done|esac)([ \t;|&<>]|$)/ && blk > 0 { blk-- }
+        ln ~ /[{(][ \t]*$/ { blk++ }
+        ln ~ /^[ \t]*[})]/ && blk > 0 { blk-- }
+        index($0, needle) && /^[ \t]/ {
+            r = gates_call($0, needle)
+            if (r && !pend && ifd > 0 && blk == 0 && (r == 2 || $0 ~ /^[ \t]+exec[ \t]/)) {
+                pend = 1; why = "nested\t" $0; wcond = 0; next
+            }
+            if (r) { if (!pend) { why = "nested\t" $0; wcond = 0 }; next }
+            # An if condition that names the hook is no call: the call in
+            # its block is the one to name.
+            if (why == "" || wcond) { why = "form\t" $0; wcond = (ln ~ /^[ \t]*(el)?if[ \t]/) }
+            next
+        }
         index($0, needle) {
-            r = ($0 ~ /^[^ \t]/) ? gates_call($0, needle) : 0
+            r = gates_call($0, needle)
             if (r) {
                 if (ee || r == 2 || $0 ~ /^exec[ \t]/) { found = 1; exit }
                 cand = 1; candline = $0; next
             }
-            if (why == "") why = "form\t" $0
+            if (why == "") { why = "form\t" $0; wcond = (ln ~ /^if[ \t]/) }
             next
         }
         /^exec[[:space:]]+[^[:space:]<>&0-9]/ { exit }
@@ -224,7 +254,8 @@ gates_calls_through() { # <file> <hook> [errexit]
     ' "$1")"
     case "$out" in
         ok) return 0 ;;
-        form*) GATES_WIRED_WHY="calls .specify/gates/hooks/$2 only as \`${out#*$'\t'}\`, which cannot refuse the commit (call it as a whole command on its own top-level line, not behind || true, &, a pipe, echo, : or a comment)" ;;
+        form*) GATES_WIRED_WHY="calls .specify/gates/hooks/$2 only as \`${out#*$'\t'}\`, which cannot refuse the commit (call it as a whole command on its own top-level line, or in an if block followed by || exit \$?, not behind || true, &, a pipe, echo, : or a comment)" ;;
+        nested*) GATES_WIRED_WHY="calls .specify/gates/hooks/$2 as \`${out#*$'\t'}\` inside a block, where a later command's status can replace its refusal (inside an if block, end that line with || exit \$? or exec it)" ;;
         tail*) GATES_WIRED_WHY="calls .specify/gates/hooks/$2 as \`${out#*$'\t'}\`, but more commands follow and the script does not stop on a failure, so their status replaces its refusal (make it the last command, use exec, or add set -e)" ;;
     esac
     return 1
@@ -606,7 +637,7 @@ gates_legacy_stub() { # <root> <hook>
 # the manager that runs the hook counts (#167): a stale config of another
 # manager calling gates does not.
 gates_hook_static() { # <root> <hook>
-    local root="$1" hook="$2" dir needle rel mgr
+    local root="$1" hook="$2" dir needle rel mgr hwhy
     GATES_PROBE_MSG=""
     needle=".specify/gates/hooks/$hook"
     dir="$(gates_hooks_dir "$root")" || { GATES_PROBE_MSG="not a git work tree"; return 1; }
@@ -630,9 +661,18 @@ gates_hook_static() { # <root> <hook>
     fi
     case "$mgr" in
         husky | lefthook | pre-commit)
+            # A hook git runs that calls gates itself (a shared hook that
+            # guards the call in an if block, #404) runs gates whatever
+            # the manager's configuration says.
+            gates_calls_through "$dir/$hook" "$hook" && return 0
+            hwhy="$GATES_WIRED_WHY"
             gates_manager_wired "$root" "$mgr" "$hook" && return 0
             rel="$(gates_manager_file "$root" "$mgr" "$hook")"
-            GATES_PROBE_MSG="git runs ${dir#"$root"/}/$hook, owned by $mgr, and ${GATES_WIRED_WHY:-$rel does not call $needle for $hook}"
+            if [[ -z "$GATES_WIRED_WHY" && -n "$hwhy" ]]; then
+                GATES_PROBE_MSG="git runs ${dir#"$root"/}/$hook, owned by $mgr, and it $hwhy"
+            else
+                GATES_PROBE_MSG="git runs ${dir#"$root"/}/$hook, owned by $mgr, and ${GATES_WIRED_WHY:-$rel does not call $needle for $hook}"
+            fi
             ;;
         *)
             gates_calls_through "$dir/$hook" "$hook" && return 0
