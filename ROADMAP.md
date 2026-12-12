@@ -1,6 +1,6 @@
 # Roadmap
 
-**Reviewed for:** v1.7.2 on 2026-12-11
+**Reviewed for:** v1.8.0 on 2026-12-12
 
 Work is planned in monthly blocks, each with one theme. A block holds what I plan to finish that
 month, in order. Months are targets, not promises: a security fix or a bug that blocks people
@@ -11,27 +11,6 @@ older version than the one being built, or when the first block is a month that 
 To ask for something, or to argue for moving it up, open an
 [issue](https://github.com/intersystems-community/iris-agentic-dev/issues). To report a
 vulnerability, follow [SECURITY.md](SECURITY.md) instead.
-
-## December 2026: SQL storage maps
-
-1.8.0, planned for December 17. A pre-release is out for trying on a test instance:
-[storage-maps-prerelease-2](https://github.com/intersystems-community/iris-agentic-dev/releases/tag/storage-maps-prerelease-2).
-
-- **SQL storage maps for tables over existing globals.** Read a map, draw it, check it against
-  the data and edit it without losing anything, with a compile check before the real class is
-  touched. `propose` drafts a map from a global, with its index globals and collations. These are
-  tools a GUI like Studio's mapping editor could be built on.
-  ([vscode-objectscript#1701](https://github.com/intersystems-community/vscode-objectscript/issues/1701))
-- **Bugs:** `iris_doc mode=list` fails for MAC, INT and INC (#140); the first message to the agent
-  points at the wrong place for skill descriptions (#167); a changelog for the VS Code
-  extension, so its Marketplace page shows what each update changes (#136).
-- **Wallet facts in the `iris-ai-hub` skill:** the rule for collection names and the `secret://`
-  syntax a ConfigStore entry uses to name a wallet secret.
-- **CodeQL stops scanning test code.** The alerts it raised there are dismissed with that reason,
-  so the ones left are in shipped code.
-
-The storage map tools go through the same gates as every other tool: write and destructive limits,
-per-server policy, the service account.
 
 ## January 2027: getting started
 
@@ -102,6 +81,9 @@ Specified or asked for, not scheduled.
 
 Recent releases. The full history is in [docs/release-notes/](docs/release-notes/).
 
+- **1.8.0** (2026-12-17): `iris_storage_map` reads, checks and edits the SQL storage maps that lay
+  a table over existing globals, and `propose` drafts one with its index globals and collations.
+  [Release notes](docs/release-notes/v1.8.0.md)
 - **1.7.2** (2026-12-09): a class can no longer put its storage on code-storage globals, a
   wrong password no longer runs in the account's live session or the operator's container, and a
   project file's loopback address no longer gets your credentials. Advisories

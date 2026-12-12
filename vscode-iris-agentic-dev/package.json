@@ -2,9 +2,9 @@
   "name": "vscode-iris-agentic-dev",
   "displayName": "iris-agentic-dev for IRIS",
   "description": "Wires iris-agentic-dev MCP tools into VS Code Copilot agent mode \u2014 automatically picks up your objectscript.conn connection. Requires the iris-agentic-dev binary on PATH or in `iris-agentic-dev.serverPath` setting.",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "irisAgenticDev": {
-    "serverVersion": "1.7.2",
+    "serverVersion": "1.8.0",
     "assetSha256": {}
   },
   "publisher": "intersystems-community",
