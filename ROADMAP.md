@@ -33,7 +33,18 @@ vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 The storage map tools go through the same gates as every other tool: write and destructive limits,
 per-server policy, the service account.
 
-Carried over from November, after 1.8.0:
+## January 2027: getting started
+
+- **A container setup to copy.** A docker-compose file with IRIS, an agent and iad, with network
+  settings that make it safe to let the agent work without asking about each step.
+- **Template repositories** for common starting points (a REST API, an interoperability
+  production, FHIR), with skills and context already in place.
+- **A published benchmark** anyone can re-run: the same IRIS tasks with and without iad, and with
+  and without skills, each scored by code that runs on live IRIS.
+- **Use the password InterSystems Studio saved** on Windows, so a Studio user does not type it
+  again. ([spec 153](specs/153-studio-credentials/spec.md))
+
+Carried over from November:
 
 - **Every scanner finding fixed, or dismissed with a written reason.** CodeQL, Dependabot and the
   OpenSSF Scorecard all run on this repository. After that, a new high or critical finding blocks
@@ -50,17 +61,6 @@ Carried over from November, after 1.8.0:
 - **winget package.** The first submission is waiting for review in Microsoft's package
   repository. (#102)
 - **Bug:** AI Hub EAP images detected as having no web server when their REST API works (#165).
-
-## January 2027: getting started
-
-- **A container setup to copy.** A docker-compose file with IRIS, an agent and iad, with network
-  settings that make it safe to let the agent work without asking about each step.
-- **Template repositories** for common starting points (a REST API, an interoperability
-  production, FHIR), with skills and context already in place.
-- **A published benchmark** anyone can re-run: the same IRIS tasks with and without iad, and with
-  and without skills, each scored by code that runs on live IRIS.
-- **Use the password InterSystems Studio saved** on Windows, so a Studio user does not type it
-  again. ([spec 153](specs/153-studio-credentials/spec.md))
 
 ## February 2027: security follow-ups
 
