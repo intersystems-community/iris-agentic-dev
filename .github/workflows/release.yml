@@ -151,6 +151,10 @@ jobs:
       # --ignore-scripts: no dependency's install hook runs in the job that produces the .vsix.
       # The build needs none of them — esbuild ships its platform binary as an optional package.
       - run: cd vscode-iris-agentic-dev && npm ci --ignore-scripts && npm test && npm run package
+      - name: Check the package carries the changelog
+        # The Marketplace's Changelog tab reads CHANGELOG.md out of the .vsix (#136).
+        # vsce stores it lower-cased, as extension/changelog.md.
+        run: unzip -l vscode-iris-agentic-dev/vscode-iris-agentic-dev-*.vsix | grep -qi 'extension/changelog.md'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vsix
