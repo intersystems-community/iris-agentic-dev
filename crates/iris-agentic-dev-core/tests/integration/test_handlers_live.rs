@@ -2102,10 +2102,34 @@ async fn test_dispatch_iris_macro_list() {
         )
         .await;
     let v = parse_result(result);
-    assert!(
-        v.get("macros").is_some() || v.get("success").is_some(),
-        "iris_macro list: {v}"
-    );
+    // #140: this reported an empty list while the route answered 400. iris-dev-iris ships
+    // include files visible from USER.
+    assert_eq!(v["success"], true, "iris_macro list: {v}");
+    let macros = v["macros"].as_array().expect("macros array");
+    assert!(!macros.is_empty(), "include files exist in USER: {v}");
+    for m in macros {
+        // Include names come back without the `.inc` extension.
+        let name = m.as_str().expect("each entry is an include name");
+        assert!(!name.is_empty() && !name.contains(' '), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn test_dispatch_iris_info_documents_by_routine_type() {
+    let tools = match make_iris_tools() {
+        Some(t) => t,
+        None => return,
+    };
+    for doc_type in ["MAC", "INT", "INC"] {
+        let result = tools
+            .call_for_test(
+                "iris_info",
+                serde_json::json!({"what": "documents", "doc_type": doc_type, "namespace": "USER"}),
+            )
+            .await;
+        let v = parse_result(result);
+        assert_eq!(v["success"], true, "iris_info documents {doc_type}: {v}");
+    }
 }
 
 #[tokio::test]

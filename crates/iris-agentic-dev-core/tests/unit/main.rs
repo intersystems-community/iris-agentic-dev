@@ -80,6 +80,7 @@ mod test_doc_put_result_status_172;
 mod test_doc_search_unit;
 mod test_doc_unit2;
 mod test_docnames_130;
+mod test_docnames_routes;
 mod test_docs_contract;
 mod test_effective_policy_141;
 mod test_elicitation;

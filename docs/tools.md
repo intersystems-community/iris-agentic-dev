@@ -400,17 +400,17 @@ Read, write, delete, insert lines, or list IRIS documents.
 
 **Modes:**
 
-| Mode           | What it does                                                            |
-| -------------- | ----------------------------------------------------------------------- |
-| `get`          | Read document content                                                   |
-| `put`          | Write document content (SCM-gated; Storage is written as given)         |
-| `delete`       | Delete document                                                         |
-| `head`         | Return metadata only (size, timestamp) without content                  |
-| `fragment`     | Read lines `start`–`end`                                                |
-| `compiled`     | Read the compiled INT routine (`OBJ` is not implemented)                |
-| `list`         | List documents matching `pattern`/`category`                            |
-| `insert`       | Insert `content` before `line` (`expected` required when `line` is set) |
-| `delete_lines` | Delete lines `start`–`end` (`expected` required)                        |
+| Mode           | What it does                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `get`          | Read document content                                                                                                        |
+| `put`          | Write document content (SCM-gated; Storage is written as given)                                                              |
+| `delete`       | Delete document                                                                                                              |
+| `head`         | Return metadata only (size, timestamp) without content                                                                       |
+| `fragment`     | Read lines `start`–`end`                                                                                                     |
+| `compiled`     | Read the compiled INT routine (`OBJ` is not implemented)                                                                     |
+| `list`         | List documents matching `pattern`/`category`. A category IRIS fails to list is named in `warnings`; the rest still come back |
+| `insert`       | Insert `content` before `line` (`expected` required when `line` is set)                                                      |
+| `delete_lines` | Delete lines `start`–`end` (`expected` required)                                                                             |
 
 `put`, `delete`, `insert` and `delete_lines` are writes and need the write gate open on the target
 server; every other mode is a read. Under `read_only = "strict"`, `mode=compiled` is refused with
