@@ -48,7 +48,7 @@ tokio = { version = "1", features = ["full"] }
 # crate already asked for native roots, so the two clients disagreed about which certs were valid.
 reqwest = { version = "0.12", features = ["json", "rustls-tls-native-roots", "cookies"], default-features = false }
 # Docker discovery
-bollard = "0.21"
+bollard = "0.22"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
