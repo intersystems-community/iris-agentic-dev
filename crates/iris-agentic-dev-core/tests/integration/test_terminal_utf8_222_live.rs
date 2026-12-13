@@ -12,6 +12,7 @@
 
 use crate::support_identity_141::{Account, Container};
 use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection, TerminalTarget};
+use iris_agentic_dev_core::tools::exec::TERMINAL_UTF8_IO;
 
 const GLOBAL: &str = "^IadT222";
 const USER: &str = "iadT222";
@@ -128,16 +129,16 @@ async fn non_ascii_round_trips_on_the_terminal_without_a_service_account() {
 #[ignore]
 async fn non_ascii_round_trips_on_the_terminal_as_the_service_account() {
     let container = Container::live();
-    // 2026.3 also asks for `%Development_SHELL:USE` before the terminal runs a line; 2026.2 has no
+    // 2026.3 also asks for `%Development_Shell:USE` before the terminal runs a line; 2026.2 has no
     // such resource.
     let shell = container
         .session(
             "%SYS",
-            "Write \"EX=\",##class(Security.Resources).Exists(\"%Development_SHELL\"),!",
+            "Write \"EX=\",##class(Security.Resources).Exists(\"%Development_Shell\"),!",
         )
         .contains("EX=1");
     let resources = if shell {
-        "%DB_USER:RW,%Development:U,%Development_SHELL:U"
+        "%DB_USER:RW,%Development:U,%Development_Shell:U"
     } else {
         "%DB_USER:RW,%Development:U"
     };
@@ -151,5 +152,31 @@ async fn non_ascii_round_trips_on_the_terminal_as_the_service_account() {
             .all(|u| u.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(USER))),
         "{:?}",
         seen.ran_as
+    );
+}
+
+/// The UTF-8 call shares its line with the login guard. If it raised an error, the terminal would drop
+/// the rest of the line, guard included. Here the call inside the `Try` fails on purpose, and the
+/// rest of the line must still run.
+#[tokio::test]
+#[ignore]
+async fn a_failing_utf8_call_does_not_skip_the_rest_of_its_line() {
+    let container = Container::live();
+    let failing = TERMINAL_UTF8_IO.replace(
+        "%SYS.NLS.Device).SetIO(\"UTF8\")",
+        "Iad222.NoSuchClass).X()",
+    );
+    assert_ne!(
+        failing, TERMINAL_UTF8_IO,
+        "the call to replace is not in the line"
+    );
+    // Written in two parts, so the line IRIS echoes with an error does not hold the marker.
+    let out = container.session(
+        "USER",
+        &format!("{failing} Write \"IAD222-\",\"SAME-LINE\",!"),
+    );
+    assert!(
+        out.lines().any(|l| l.trim() == "IAD222-SAME-LINE"),
+        "the rest of the line did not run: {out}"
     );
 }

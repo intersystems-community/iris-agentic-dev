@@ -78,7 +78,7 @@ fn the_probe_line_for_a_call_with_no_service_account_names_the_user_too() {
 fn the_first_line_sets_utf8_io_then_names_the_identity_on_one_line() {
     assert_eq!(
         TERMINAL_UTF8_IO,
-        "Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\")"
+        "Try { Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\") } Catch {}"
     );
     let cases = [
         (None, IDENTITY_PROBE_LINE.to_string()),
@@ -89,6 +89,19 @@ fn the_first_line_sets_utf8_io_then_names_the_identity_on_one_line() {
         assert_eq!(line, format!("{TERMINAL_UTF8_IO} {identity}"), "{login:?}");
         assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
     }
+}
+
+/// #222 review: an error on a terminal line drops the rest of it, and the guard is on this line, so
+/// the UTF-8 call is caught and cannot skip the guard.
+#[test]
+fn the_utf8_call_cannot_skip_the_guard_on_its_line() {
+    let line = terminal_first_line(Some("iadsvc"));
+    assert!(line.starts_with("Try {"), "{line:?}");
+    let (head, guard) = line
+        .split_once(" } Catch {} ")
+        .expect("a Try with an empty Catch");
+    assert!(head.contains("SetIO"), "{line:?}");
+    assert_eq!(guard, build_login_guard("iadsvc"));
 }
 
 // ── U05: reading the marker ───────────────────────────────────────────────────

@@ -260,7 +260,11 @@ const END_PREFIX: &str = "IAD-END";
 /// (#222). Under `jpuw` the table is already `UTF8`, so this changes nothing there. It goes on the
 /// same line as the identity line, so the lines a terminal that wants a login reads as user name
 /// and password stay the ones they were.
-pub const TERMINAL_UTF8_IO: &str = "Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\")";
+///
+/// An error on a terminal line drops the rest of that line, and the login guard is on this one. A
+/// `SetIO` that failed would skip the guard and leave the next line, the agent's code, to run as
+/// the container's OS user, so the call is in a `Try` whose `Catch` does nothing.
+pub const TERMINAL_UTF8_IO: &str = "Try { Do ##class(%SYS.NLS.Device).SetIO(\"UTF8\") } Catch {}";
 
 /// The first stdin line of a terminal call: [`TERMINAL_UTF8_IO`], then [`build_login_guard`] for
 /// `login` or [`IDENTITY_PROBE_LINE`] without one. The table is set before the login, as the
