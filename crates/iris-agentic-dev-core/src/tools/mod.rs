@@ -1556,10 +1556,16 @@ pub fn unit_test_root_problem(output: &str) -> Option<String> {
     ))
 }
 
-/// Whether a compile run in the IRIS terminal (docker exec or SSH) reported an error. The
-/// compiler writes `ERROR #5351: ...` under `enuw` and `エラー #5351: ...` under `jpuw`.
+/// Whether a compile run in the IRIS terminal (docker exec or SSH) reported an error: a line that is
+/// a `%Status` error text in any locale (`FEHLER #5351: ...`, see
+/// [`crate::iris::connection::is_status_error_text`]), or `ERROR`. The compiler's line for an error
+/// in the source, `ERROR: Foo.cls(Run+2) #1054: ...`, is not translated and does not have the
+/// `%Status` shape; for a syntax error it is the only error line.
 pub fn terminal_compile_failed(output: &str) -> bool {
-    output.contains("ERROR") || output.contains("エラー")
+    output.contains("ERROR")
+        || output
+            .lines()
+            .any(crate::iris::connection::is_status_error_text)
 }
 
 /// The `docker` arguments that read `WebServer=` from `cpf` inside `container`, or the reason the
