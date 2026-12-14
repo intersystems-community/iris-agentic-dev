@@ -1191,6 +1191,28 @@ Then, once the client is configured, ask it: `Call check_config and show me the 
 the tools do not appear at all, the client never launched the binary — check its MCP log for
 the command line it tried.
 
+### Claude Code plugin: the optional nudge toward iad tools
+
+Agents with iad connected still shell into IRIS out of habit. Over 14 days of one developer's
+Claude Code sessions they ran `docker exec ... iris session`, `irispython` or `curl .../api/atelier/`
+7,398 times, against 1,858 iad tool calls. Those commands skip iad's gates and return raw terminal
+text instead of structured errors.
+
+The plugin carries a `PreToolUse` hook on Bash that notices such a command and tells the agent which
+tool does the job: `iris_execute`, `iris_query`, `iris_doc` or `iris_test`. It is off by default.
+Turn it on for a project in `.claude/settings.json`:
+
+```json
+{ "env": { "IRIS_DEV_NUDGE": "1" } }
+```
+
+It never blocks or changes a command. It only adds a note for the agent, and after the first note in
+a session each repeat is one line. It needs `jq` on PATH, like the compile-on-save hook, and does
+nothing without it. When iad cannot do what the command does, the agent can add
+`# iad-gap: <why>` to the command. The hook then stays quiet and appends the reason to
+`~/.local/state/iris-agentic-dev/iad-gaps.jsonl` (under `$XDG_STATE_HOME` when that is set), which
+gives a list of what iad is missing.
+
 ### Claude Code on Windows: the plugin and the extension together
 
 The Claude Code plugin (`/plugin install iris-dev`) brings the core skills, the compile-on-save

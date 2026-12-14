@@ -207,8 +207,10 @@ binary:
 ```
 
 That brings the MCP server, the ten core skills, the setup skill (`iris-agentic-dev-setup`), the
-coverage and pyprod skills, the no-PWS setup note, the compile-on-save hooks and a version check at
-session start. The other bundled skills stay one `skill_describe` call away. The binary still has
+coverage and pyprod skills, the no-PWS setup note, the compile-on-save hooks, a version check at
+session start, and an
+[optional nudge](docs/connecting.md#claude-code-plugin-the-optional-nudge-toward-iad-tools) from
+shell commands toward iad tools, off by default. The other bundled skills stay one `skill_describe` call away. The binary still has
 to land on your PATH, which is what the third line is for: the setup skill installs it, finds or
 starts an IRIS, clears the expired default password on a fresh container, and verifies with a
 query. If you would rather do that part yourself, follow [Install](#install) first and the skill
