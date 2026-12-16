@@ -729,6 +729,8 @@ Method %OnInit() As %Status
 const AGENT_TEARDOWN: &str = r#"Do ##class(%ConfigStore.Configuration).Delete("AI.LLM.IadAihub139LLM")
 Do ##class(%ConfigStore.Configuration).Delete("AI.LLM.IadAihub139NoKey")
 Do ##class(%Wallet.KeyValue).Delete("IadAihub139.Fake")
+Do ##class(%Wallet.KeyValue).Delete("IadAihub139.Key.Sub")
+Do ##class(%Wallet.Collection).Delete("Iad-Aihub_139")
 Do ##class(%Wallet.Collection).Delete("IadAihub139")"#;
 
 #[test]
@@ -754,6 +756,9 @@ fn aihub_139_agent_providerconfig() {
 Set sc=##class(%ConfigStore.Configuration).Create("AI","LLM","","IadAihub139NoKey",{{"model_provider":"openai","model":"gpt-4.1-mini"}}) Write "nokey=",$System.Status.GetErrorText(sc),!
 Set sc=##class(%Wallet.Collection).Create("IadAihub139",{{"UseResource":"%DB_USER","EditResource":"%DB_USER"}}) Write "wallet=",{ST},!
 Set sc=##class(%Wallet.KeyValue).Create("IadAihub139.Fake",{{"Usage":"CUSTOM","Secret":{{"api_key":"sk-fake-not-a-key"}}}}) Write "secret=",{ST},!
+For n="IadAihub139.Dot","9IadAihub139" {{ Set sc=##class(%Wallet.Collection).Create(n,{{"UseResource":"%DB_USER","EditResource":"%DB_USER"}}) Write "name:",n,"=",$Select(sc=1:"ok",1:$Piece($System.Status.GetErrorText(sc)," ",1,2)),! }}
+Set sc=##class(%Wallet.Collection).Create("Iad-Aihub_139",{{"UseResource":"%DB_USER","EditResource":"%DB_USER"}}) Write "name:hyphen=",{ST},!
+Set sc=##class(%Wallet.KeyValue).Create("IadAihub139.Key.Sub",{{"Usage":"CUSTOM","Secret":{{"api_key":"sk-fake-not-a-key"}}}}) Write "dottedkey=",{ST},!
 Set sc=##class(%ConfigStore.Configuration).Create("AI","LLM","","IadAihub139LLM",{{"model_provider":"openai","model":"gpt-4.1-mini","api_key":"secret://IadAihub139.Fake#api_key"}}) Write "create=",{ST},!
 Set sc=##class(%ConfigStore.Configuration).Get("AI.LLM.IadAihub139LLM",.c) Write "get=",{ST}," ",$IsObject($Get(c)),!
 Try {{ Set x=##class(%ConfigStore.Configuration).Get("AI","LLM","","IadAihub139LLM") Write "get4=ran",! }} Catch e {{ Write "get4=",e.Name,! }}
@@ -788,6 +793,23 @@ Set sc=##class(%ConfigStore.Configuration).Get("AI.LLM.IadAihub139LLM",.c) Write
         get(&m, "get4"),
         "<PARAMETER>",
         "M1: the four-argument Get does not exist"
+    );
+    // O17: a collection name is one segment; IRIS reads the first dot as the collection's end.
+    for n in ["IadAihub139.Dot", "9IadAihub139"] {
+        assert!(
+            get(&m, &format!("name:{n}")).starts_with("ERROR #7209"),
+            "collection name {n} is refused by the PATTERN: {m:?}"
+        );
+    }
+    assert_eq!(
+        get(&m, "name:hyphen"),
+        "ok",
+        "hyphen and underscore are allowed"
+    );
+    assert_eq!(
+        get(&m, "dottedkey"),
+        "ok",
+        "a key may hold dots after the collection"
     );
     let details = json_of(&m, "details");
     assert_eq!(

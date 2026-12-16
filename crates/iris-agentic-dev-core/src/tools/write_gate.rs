@@ -731,6 +731,22 @@ pub const CLASSIFICATION: &[ToolClass] = &[
     ro("query_audit_log"),
     ro("resolve_dynamic_dispatch").scratch(),
     ro("resolve_storage"),
+    mixed(
+        "iris_storage_map",
+        &[
+            ("read", WriteClass::ReadOnly),
+            ("diagram", WriteClass::ReadOnly),
+            ("uses", WriteClass::ReadOnly),
+            ("check", WriteClass::ReadOnly),
+            ("compare", WriteClass::Write),
+            ("preview", WriteClass::Write),
+            ("propose", WriteClass::Write),
+            ("edit", WriteClass::Write),
+            ("replace", WriteClass::Write),
+        ],
+        // An action that is missing or unknown is judged as a write (FR-030a: the strictest reading).
+        WriteClass::Write,
+    ),
     ro("skill_community_list")
         .local_default("lists community skills from a public index, not an IRIS server"),
     // These three read `^SKILLS` through the container's terminal and `skill_forget` kills from it:
@@ -989,6 +1005,17 @@ pub fn normalize_dispatch_args(args: &mut serde_json::Map<String, serde_json::Va
     }
 }
 
+/// The shape of an `iris_storage_map` call, read by the one reader every consumer uses (FR-030a).
+/// No arguments reads as an unreadable action, which `call_shape` judges strictest.
+fn storage_map_shape(
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> crate::tools::storage_map::CallShape {
+    let params = args.map_or(serde_json::Value::Null, |a| {
+        serde_json::Value::Object(a.clone())
+    });
+    crate::tools::storage_map::call_shape(&params)
+}
+
 /// Look up the class for a call.
 ///
 /// Returns `None` for a tool with no `CLASSIFICATION` entry. Callers must treat that as
@@ -999,6 +1026,19 @@ pub fn classify(
     args: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Option<WriteClass> {
     let entry = CLASSIFICATION.iter().find(|e| e.tool == tool)?;
+
+    // T035: iris_storage_map uses call_shape to determine classification
+    if tool == "iris_storage_map" {
+        let shape = storage_map_shape(args);
+        use crate::tools::storage_map::Action;
+        return Some(match shape.action {
+            Action::Read | Action::Diagram | Action::Uses | Action::Check => WriteClass::ReadOnly,
+            Action::Edit | Action::Replace if shape.build_indexes => WriteClass::Destructive,
+            Action::Compare | Action::Preview | Action::Propose => WriteClass::Write,
+            Action::Edit | Action::Replace => WriteClass::Write,
+        });
+    }
+
     // `force` skips `iris_query`'s read-only SQL check, so a forced read runs what a write runs and
     // is judged as one (spec 141, T-R4a-U22).
     if tool == "iris_query"
@@ -1072,6 +1112,14 @@ pub fn is_scratch_call(
     if crate::testing::scratch_call_rule_ignored() {
         return false;
     }
+
+    // T035: iris_storage_map is scratch for every action except read, diagram, uses
+    if tool == "iris_storage_map" {
+        let shape = storage_map_shape(args);
+        use crate::tools::storage_map::Action;
+        return !matches!(shape.action, Action::Read | Action::Diagram | Action::Uses);
+    }
+
     let mode = args
         .and_then(|a| a.get("mode"))
         .and_then(|v| v.as_str())
@@ -1128,6 +1176,26 @@ pub fn effective_category(
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     };
+    // Plan "Classification", read through `call_shape` like `classify` (FR-030a). `check` is
+    // read-only and still compiles, so this does not wait for `writes`; a call with two
+    // categories needs both allowed.
+    if tool == "iris_storage_map" {
+        use crate::tools::storage_map::Action;
+        let shape = storage_map_shape(args);
+        return match shape.action {
+            Action::Read | Action::Diagram | Action::Uses => vec![base],
+            Action::Check => vec![ToolCategory::Compile],
+            Action::Compare | Action::Preview | Action::Propose => vec![ToolCategory::Execute],
+            Action::Edit | Action::Replace
+                if shape.seed_counter
+                    || shape.build_indexes
+                    || shape.code_changed != Some(false) =>
+            {
+                vec![ToolCategory::Compile, ToolCategory::Execute]
+            }
+            Action::Edit | Action::Replace => vec![ToolCategory::Compile],
+        };
+    }
     let primary = match tool {
         "global_kill" => ToolCategory::Execute,
         "iris_global" if writes => ToolCategory::Execute,

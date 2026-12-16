@@ -551,7 +551,7 @@ fn refusal(content: &str, doc_name: &str, hit: &Hit) -> serde_json::Value {
 /// Class XML begins with an XML declaration or an `<Export>` root, after any byte-order mark,
 /// white space, comments and processing instructions. Telling it from UDL by its first bytes alone
 /// sent XML behind a BOM or a comment to the UDL scanner, which reads none of its elements.
-fn looks_like_class_xml(content: &str) -> bool {
+pub(crate) fn looks_like_class_xml(content: &str) -> bool {
     let mut rest = content.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
     loop {
         let lower = rest.to_ascii_lowercase();

@@ -321,6 +321,7 @@ fn refusal(
     doc_name: &str,
     why: &str,
 ) -> Value {
+    let global = shown_global(global);
     json!({
         "success": false,
         "error_code": "CODE_EDIT_BLOCKED",
@@ -339,6 +340,21 @@ fn refusal(
         "remediation": "Give the class its own globals: drop the Storage block and let the \
                         compile generate one, or name an application global.",
     })
+}
+
+/// The global as a refusal shows it: up to the first `<` or line break, so an unclosed element
+/// (`<Global>^X</Glob>`) is not quoted with the rest of the Storage block, and at most 80
+/// characters.
+fn shown_global(global: &str) -> String {
+    let cut = global
+        .find(['<', '\n', '\r'])
+        .map_or(global, |at| &global[..at])
+        .trim();
+    if cut.chars().count() > 80 {
+        format!("{}...", cut.chars().take(80).collect::<String>())
+    } else {
+        cut.to_string()
+    }
 }
 
 // ── Locating storage ─────────────────────────────────────────────────────

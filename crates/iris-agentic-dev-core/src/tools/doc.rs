@@ -207,13 +207,10 @@ fn require_name(p: &IrisDocParams, mode: &str) -> Result<String, rmcp::model::Ca
         )),
     }
 }
-/// Map a non-2xx HTTP status to an accurate error code.
+/// The error code of a non-2xx HTTP status from IRIS.
 /// IRIS_UNREACHABLE is reserved for transport errors (reqwest send() failures).
-fn http_err_json(
-    status: reqwest::StatusCode,
-    body_hint: &str,
-) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
-    let code = match status.as_u16() {
+pub fn http_status_code(status: reqwest::StatusCode) -> &'static str {
+    match status.as_u16() {
         400 => "BAD_REQUEST",
         401 | 403 => "AUTH_ERROR",
         409 => "CONFLICT",
@@ -221,7 +218,15 @@ fn http_err_json(
         404 => "NOT_FOUND",
         s if s >= 500 => "SERVER_ERROR",
         _ => "HTTP_ERROR",
-    };
+    }
+}
+
+/// Map a non-2xx HTTP status to an accurate error code ([`http_status_code`]).
+fn http_err_json(
+    status: reqwest::StatusCode,
+    body_hint: &str,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    let code = http_status_code(status);
     let msg = if body_hint.is_empty() {
         format!("HTTP {status}")
     } else {
@@ -911,6 +916,35 @@ async fn do_write(
         }
     }
 
+    // A class with an SQL storage map gets the map's safeguards (spec 172 FR-031): validated,
+    // gated and compiled in a scratch copy before the PUT, read back after it, and put back if
+    // its compile fails. Default storage keeps the path below unchanged (FR-032).
+    // Judged as IRIS will store it: the lines, whatever their endings, in IRIS's own form.
+    let stored_form =
+        match super::storage_map::write::as_iris_stores(iris, client, namespace, content).await {
+            Ok(text) => text,
+            Err(answer) => return crate::tools::err_result(answer),
+        };
+    let map_guard = if name.to_ascii_lowercase().ends_with(".cls")
+        && super::storage_map::write::content_has_sql_map(&stored_form)
+    {
+        match super::storage_map::write::doc_precheck(
+            iris,
+            client,
+            name,
+            &stored_form,
+            namespace,
+            compile_after,
+        )
+        .await
+        {
+            Ok(guard) => Some(guard),
+            Err(answer) => return crate::tools::err_result(answer),
+        }
+    } else {
+        None
+    };
+
     // Write content verbatim, exactly as supplied — matching the Atelier REST
     // contract, and never stripping/second-guessing Storage (see `tools::storage_guard`).
     let lines: Vec<&str> = content.lines().collect();
@@ -939,6 +973,24 @@ async fn do_write(
     let put_body: serde_json::Value = crate::iris::http::json_or_default(resp).await;
     if let Some(err_msg) = crate::iris::connection::check_atelier_put_errors(&put_body) {
         return err_json("UPLOAD_FAILED", &err_msg);
+    }
+
+    // What the read-back saw: the version this put wrote, the only one a restore may replace.
+    let mut written = String::new();
+    if let Some(guard) = &map_guard {
+        match guard.read_back(iris, client, name, namespace).await {
+            Ok(text) => written = text,
+            Err(mut answer) => {
+                // The PUT changed the class even though the read-back refused it: audited
+                // (FR-030c), with whether the previous text went back.
+                let class = name.strip_suffix(".cls").unwrap_or(name);
+                let mut record = guard.write_record(class, &stored_form);
+                record["outcome"] = answer["error_code"].clone();
+                record["restored"] = answer["restored"].clone();
+                answer["storage_map_write"] = record;
+                return crate::tools::err_result(answer);
+            }
+        }
     }
 
     // Write open hint for VS Code auto-open
@@ -1033,6 +1085,25 @@ async fn do_write(
             "compile_console": compile_console,
             "content": content,
         });
+        if let Some(guard) = &map_guard {
+            let class = name.strip_suffix(".cls").unwrap_or(name);
+            let mut record = guard.write_record(class, &written);
+            record["compiled"] = serde_json::Value::Bool(compile_ok);
+            if compile_ok {
+                guard.warn_if_changed(&mut resp);
+            } else {
+                // FR-031 with FR-017: IRIS's errors with a plain explanation, as a map edit gives.
+                resp["explanations"] =
+                    serde_json::json!(super::storage_map::explain::explanations(&compile_errors));
+                let restored = guard.restore(iris, client, name, namespace, &written).await;
+                record["restored"] = serde_json::Value::Bool(restored.is_ok());
+                resp["storage_map"] = match restored {
+                    Ok(()) => serde_json::json!({"restored": true}),
+                    Err(e) => serde_json::json!({"restored": false, "restore_error": e}),
+                };
+            }
+            resp["storage_map_write"] = record;
+        }
         if compile_ok {
             super::add_source_hint(&mut resp, content.as_deref());
         } else {
@@ -1046,6 +1117,13 @@ async fn do_write(
     }
 
     let mut resp = serde_json::json!({"success": true, "name": name, "open_uri": open_uri});
+    if let Some(guard) = &map_guard {
+        guard.warn_if_changed(&mut resp);
+        let class = name.strip_suffix(".cls").unwrap_or(name);
+        let mut record = guard.write_record(class, &written);
+        record["compiled"] = serde_json::Value::Bool(false);
+        resp["storage_map_write"] = record;
+    }
     gate.note_if_off(&mut resp);
     ok_json(resp)
 }
@@ -1317,7 +1395,7 @@ fn stale_content_err(
 }
 
 /// Fetch a document's source as a line vector. Returns Ok(None) on 404.
-async fn fetch_doc_lines(
+pub(crate) async fn fetch_doc_lines(
     iris: &IrisConnection,
     client: &reqwest::Client,
     name: &str,

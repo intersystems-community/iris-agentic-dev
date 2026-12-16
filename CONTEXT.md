@@ -227,3 +227,78 @@ Something iad found in the configuration and did not act on: a loosening setting
 file, or a credential withheld from a server it was not meant for. Each is reported with its source
 and what would lift it, before any call is refused.
 _Avoid_: ignored setting, dropped config, warning
+
+## Storage maps
+
+**Default storage**:
+The storage definition IRIS generates and maintains for a persistent class as it compiles. iad writes it exactly
+as given and never edits it.
+_Avoid_: object storage, persistent storage
+
+**SQL storage**:
+A class's storage written by hand on `%Storage.SQL`, made of SQL storage maps. Also called custom SQL storage.
+_Avoid_: custom storage (that is the other kind, below), mapped storage
+
+**Custom storage**:
+Storage on `%Library.CustomStorage`, where the developer writes the access code for the globals by hand
+instead of describing them with maps. iad reads it and does not edit it.
+_Avoid_: SQL storage, custom SQL storage
+
+**SQL storage map**:
+A hand-written part of a class's SQL storage that says how one global holds the table's rows: its subscripts,
+where each column sits in a node, and how the row ID is formed. The developer owns it, unlike default storage.
+_Avoid_: mapping, global mapping, custom storage
+
+**Master map**:
+The one data map a table reads and writes its rows through. Every other map of the table is an index map.
+_Avoid_: main map, data map (for this one map)
+
+**Computed level**:
+A subscript level of a map whose keys come from code (`AccessType Other`, a `NextCode`) rather than from a
+subscript of the global, so the level may not exist in the data. A `$BIT` or `$LIST` in a node's value is a common
+reason. `read` and `diagram` flag it, and iad does not run the code.
+_Avoid_: virtual level, fake subscript, invented subscript
+
+**Compiler-added element**:
+A storage keyword IRIS wrote when it compiled the class and the class does not use, today `StreamLocation` on a
+class with no stream property. `read` returns it and names it; `diagram` leaves it out.
+_Avoid_: system element, noise
+
+**Map version**:
+A short fingerprint of a storage map as it was read. A change that carries an older version than the stored map
+is refused.
+_Avoid_: revision, etag
+
+**Scratch copy**:
+A temporary copy of a class with a proposed storage map, compiled and queried to check a change before the real
+class is touched, then removed.
+_Avoid_: dry run, test class
+
+**Candidate index global**:
+A global that `propose` considers an index over the master it is linking: named in `index_globals`, found by
+its name starting with the master's, or found as a literal first subscript inside the master. At most eight are
+examined per call; the rest are named, not examined.
+_Avoid_: index guess, index suspect
+
+**Link**:
+What `propose` reports for one candidate index global: where the row ID sits in its nodes, which master field and
+which transform each other subscript holds, and a verdict. A link is the evidence behind a drafted index map, and a
+draft is kept only when it verified.
+_Avoid_: mapping, match
+
+**Transform**:
+How an index files a master field's value as a subscript, one of a closed set: the value as written, or a
+collation function of the server's SQL function class, with an optional length or a piece of the result. A
+subscript no member of the set explains is `not_explained`.
+_Avoid_: collation (a transform is the function; a collation is the property parameter it implies), converter
+
+**Usability line**:
+The SQL planner's own answer, as one line for one index map and one subscript level, to whether an equality on
+the field can be served by that map: `used`, `unused` or `unknown`. `check` returns the lines and `propose` keeps
+a draft only when its line is `used`.
+_Avoid_: index hint, plan check
+
+**Spread sample**:
+The nodes of a candidate index global read at an even stride across its whole key range, not the first nodes in
+order. Two transforms that differ only in keys far into the range are told apart by it and not by a prefix walk.
+_Avoid_: random sample, prefix sample

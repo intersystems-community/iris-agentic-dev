@@ -781,3 +781,23 @@ fn the_published_todo_example_classes_pass() {
     }
     assert!(seen >= 2, "the example's classes: {}", dir.display());
 }
+
+/// A broken element (`<Global>^X</Glob>`) is read as a global running to the next closing tag, so
+/// the refusal used to quote the rest of the Storage block as the global's name. The name it shows
+/// now stops at the first `<` or line break; the code and `matched` are unchanged.
+#[test]
+fn a_broken_element_is_refused_naming_only_what_it_holds() {
+    let text = udl_sql(
+        "<Global>^IadSm172Broken</Glob>\n<Subscript name=\"1\">\n<Expression>{Name}</Expression>\n</Subscript>",
+    );
+    let r = check(&text, &[]).expect("refused");
+    assert_eq!(r["error_code"], "CODE_EDIT_BLOCKED", "{r}");
+    assert_eq!(r["matched"], "not a plain global name", "{r}");
+    let shown = r["global"].as_str().expect("a global");
+    assert_eq!(shown, "^IadSm172Broken", "{r}");
+    let message = r["message"].as_str().expect("a message");
+    assert!(
+        !message.contains("<Subscript") && !message.contains('\n'),
+        "the message quotes the rest of the block: {message}"
+    );
+}

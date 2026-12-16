@@ -120,6 +120,7 @@ pub mod search;
 pub mod server_tools;
 pub mod skills_tools;
 pub mod storage_guard;
+pub mod storage_map;
 pub mod stored_check;
 pub mod superclass_check;
 pub mod symbols_local;
@@ -3982,6 +3983,27 @@ impl IrisTools {
         )
     }
 
+    /// The audit entry of an `iris_storage_map` write that went through (FR-030c), on the server
+    /// the call acted on: status `written`, the record as its params, and the `%SYS.Audit`
+    /// emission when `irisAudit` is on. Outside a call there is no server to record against.
+    pub(crate) fn audit_map_write(&self, tool: &str, record: serde_json::Value) {
+        let Ok(t) = self.target() else {
+            return;
+        };
+        let server = &t.primary;
+        let policy = server.audited.then_some(&server.policy);
+        self.write_audit_entry_on(
+            tool,
+            &server.key,
+            server.conn.clone(),
+            policy,
+            "written",
+            None,
+            None,
+            record,
+        );
+    }
+
     /// Write an audit log entry for a policy-gated tool call, on the connection of the server the
     /// call acts on, which is not always the default one (spec 141, R1 D8.9). No-op when that
     /// connection has no active policy block.
@@ -4347,6 +4369,40 @@ impl IrisTools {
                         return err_result(err);
                     }
                 }
+                // A class with an SQL storage map gets the map's safeguards before its upload,
+                // as an `iris_doc` put does (spec 172 FR-026, FR-031): this path stores the class.
+                let stored_form =
+                    match storage_map::write::as_iris_stores(&iris, client, &namespace, &content)
+                        .await
+                    {
+                        Ok(text) => text,
+                        Err(answer) => {
+                            self.record_call("iris_compile", false);
+                            return err_result(answer);
+                        }
+                    };
+                let map_guard = if doc_name.to_ascii_lowercase().ends_with(".cls")
+                    && storage_map::write::content_has_sql_map(&stored_form)
+                {
+                    match storage_map::write::doc_precheck(
+                        &iris,
+                        client,
+                        &doc_name,
+                        &stored_form,
+                        &namespace,
+                        true,
+                    )
+                    .await
+                    {
+                        Ok(guard) => Some(guard),
+                        Err(answer) => {
+                            self.record_call("iris_compile", false);
+                            return err_result(answer);
+                        }
+                    }
+                } else {
+                    None
+                };
                 // Upload via Atelier PUT
                 let put_url = iris.versioned_ns_url(
                     &namespace,
@@ -4376,6 +4432,23 @@ impl IrisTools {
                 if let Some(msg) = crate::iris::connection::check_atelier_put_errors(&put_body) {
                     self.record_call("iris_compile", false);
                     return err_json("UPLOAD_FAILED", &msg);
+                }
+                // What IRIS stored, judged again (FR-012, FR-012a); put back when it differs.
+                let mut written = String::new();
+                if let Some(guard) = &map_guard {
+                    match guard.read_back(&iris, client, &doc_name, &namespace).await {
+                        Ok(text) => written = text,
+                        Err(mut answer) => {
+                            let class = doc_name.strip_suffix(".cls").unwrap_or(&doc_name);
+                            let mut record = guard.write_record(class, &stored_form);
+                            record["outcome"] = answer["error_code"].clone();
+                            record["restored"] = answer["restored"].clone();
+                            self.audit_map_write("iris_compile", record.clone());
+                            answer["storage_map_write"] = record;
+                            self.record_call("iris_compile", false);
+                            return err_result(answer);
+                        }
+                    }
                 }
                 // The upload put the class in the dictionary, so its `Extends` is now readable
                 // there. A superclass IRIS would compile with it is refused (FR-015a); the class
@@ -4431,6 +4504,28 @@ impl IrisTools {
                     "console": console,
                     "content": content,
                 });
+                if let Some(guard) = &map_guard {
+                    let class = doc_name.strip_suffix(".cls").unwrap_or(&doc_name);
+                    let mut record = guard.write_record(class, &written);
+                    record["compiled"] = serde_json::Value::Bool(success);
+                    if success {
+                        guard.warn_if_changed(&mut resp);
+                    } else {
+                        // FR-017: IRIS's errors explained; FR-016: the previous text put back.
+                        resp["explanations"] =
+                            serde_json::json!(storage_map::explain::explanations(&cr.errors));
+                        let restored = guard
+                            .restore(&iris, client, &doc_name, &namespace, &written)
+                            .await;
+                        record["restored"] = serde_json::Value::Bool(restored.is_ok());
+                        resp["storage_map"] = match restored {
+                            Ok(()) => serde_json::json!({"restored": true}),
+                            Err(e) => serde_json::json!({"restored": false, "restore_error": e}),
+                        };
+                    }
+                    self.audit_map_write("iris_compile", record.clone());
+                    resp["storage_map_write"] = record;
+                }
                 if success {
                     let source = resp["content"].as_str().map(str::to_string);
                     add_source_hint(&mut resp, source.as_deref());
@@ -5236,7 +5331,7 @@ impl IrisTools {
     }
 
     #[tool(
-        description = "Read/write/delete IRIS documents. mode: get (fetch source), put (write, auto SCM checkout), delete, head (existence), fragment (read lines start..end), compiled (read INT), list (glob `pattern`), insert (splice `content` before 1-based `line`; omit `line` to append), delete_lines (remove start..end). `name` is required for all single-document modes; `line`/`start`/`end` are integers. For insert with an explicit `line` and for delete_lines, pass `expected` (current text at the target lines) or the edit is refused with STALE_CONTENT. Edits return the re-numbered post-write `content` to chain from, plus a `diff` field (git-style unified diff of the change) — render it to the user inside a ```diff fenced code block. Batch via `names`; SCM dialogs resume via elicitation_id/elicitation_answer. Skill: objectscript-navigation to locate documents before editing. Storage blocks on %Persistent/%SerialObject classes: never stripped or regenerated — written verbatim, exactly like Studio/VS Code. Treat the Storage definition as off-limits: when removing a property, leave its Storage entry alone (the compiler leaves it as a harmless orphan; do not delete or edit it). Exception — renaming a property: you may update the corresponding Storage entry's name to match, in the same edit. A full storage reset (submitting content with no Storage block for a class that has one) is refused with STORAGE_RESET_REQUIRES_CONFIRMATION unless allow_storage_regeneration:true is set — only set this after the user has explicitly confirmed the reset is intentional for this session; the response then reports the pre-reset property list so you can decide how to clean up any existing data (e.g. %KillExtent). `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
+        description = "Read/write/delete IRIS documents. mode: get (fetch source), put (write, auto SCM checkout), delete, head (existence), fragment (read lines start..end), compiled (read INT), list (glob `pattern`), insert (splice `content` before 1-based `line`; omit `line` to append), delete_lines (remove start..end). `name` is required for all single-document modes; `line`/`start`/`end` are integers. For insert with an explicit `line` and for delete_lines, pass `expected` (current text at the target lines) or the edit is refused with STALE_CONTENT. Edits return the re-numbered post-write `content` to chain from, plus a `diff` field (git-style unified diff of the change) — render it to the user inside a ```diff fenced code block. Batch via `names`; SCM dialogs resume via elicitation_id/elicitation_answer. Skill: objectscript-navigation to locate documents before editing. Storage blocks: never stripped or regenerated — written verbatim, exactly like Studio/VS Code. Treat default storage (%Storage.Persistent) as off-limits: when removing a property, leave its Storage entry alone (the compiler leaves it as a harmless orphan; do not delete or edit it). Exception — renaming a property: you may update the corresponding Storage entry's name to match, in the same edit. SQL storage maps (hand-written SQLMap elements, %Storage.SQL) are edited with iris_storage_map, which checks a map in a scratch compile and keeps the class readable; a put that changes one gets the same checks and a warning. A full storage reset (submitting content with no Storage block for a class that has one) is refused with STORAGE_RESET_REQUIRES_CONFIRMATION unless allow_storage_regeneration:true is set — only set this after the user has explicitly confirmed the reset is intentional for this session; the response then reports the pre-reset property list so you can decide how to clean up any existing data (e.g. %KillExtent). `server` (optional): name of a registered IRIS instance. If omitted, uses the default connection. Use `iris_servers` to list available instances.",
         output_schema = output_schemas::oneof_output_schema::<IrisDocResponse>()    )]
     async fn iris_doc(
         &self,
@@ -5266,7 +5361,18 @@ impl IrisTools {
         )
         .await;
         self.record_call("iris_doc", result.is_ok());
-        result
+        // A put of a class with an SQL map is audited as a map write (spec 172 FR-031, FR-030c).
+        if let Some(record) = result
+            .as_ref()
+            .ok()
+            .and_then(|r| r.structured_content.as_ref())
+            .and_then(|v| v.get("storage_map_write"))
+        {
+            self.audit_map_write("iris_doc", record.clone());
+        }
+        // A gate the handler runs (the storage-map gates on a class with an SQL map, spec 172
+        // FR-031) leaves with its `refusal` block.
+        result.map(|r| self.classify_answer(r))
     }
 
     #[tool(
@@ -10197,6 +10303,44 @@ Methods:
         self.record_call("resolve_storage", result.is_ok());
         result
     }
+
+    #[tool(
+        description = "SQL storage maps (hand-written %Storage.SQL maps of globals to tables): read, draw, check and edit the maps in a class's Storage block. read: returns the storage as structured data (maps, subscripts, fields with node/delimiter/piece, row ID parts, derived facts such as 'no delimiter means $LIST' and nested tables a DELETE would also remove). diagram: renders a Mermaid flowchart and JSON graph of a map. uses: finds all classes whose storage maps use a given global. action: read (return model), diagram (render Mermaid), uses (find classes using a global), compare (check against live data), preview (show data through a proposed map), propose (draft a map from live data), check (validate in a scratch class), edit (modify a map), replace (replace entire map). class, map, global, namespace, server: target. propose takes global or class (the class whose master map is the master) and optionally index_globals (index globals to link to the master, at most 8) and field_names (property names by field position, with global). version: from read() for edit/replace. ops: path edit operations for edit. model: SqlMap object for replace/check/preview. confirm_removal: acknowledge removal on first replace call. seed_counter, build_indexes: opt-in post-write actions. include_values, acknowledgePhi: include data values (requires PHI acknowledgement). max_nodes, max_rows: limits for data sampling.",
+        output_schema = output_schemas::oneof_output_schema::<output_schemas::IrisStorageMapResponse>()
+    )]
+    async fn iris_storage_map(
+        &self,
+        Parameters(params): Parameters<params::batch8::IrisStorageMapParams>,
+    ) -> Result<CallToolResult, McpError> {
+        // Every declared field, by name, so the handler sees exactly what the schema advertises
+        // (the source-contract guard checks each one is read).
+        let p = serde_json::json!({
+            "action": params.action,
+            "class": params.class,
+            "map": params.map,
+            "global": params.global,
+            "index_globals": params.index_globals,
+            "field_names": params.field_names,
+            "namespaces": params.namespaces,
+            "version": params.version,
+            "ops": params.ops,
+            "model": params.model,
+            "confirm_removal": params.confirm_removal,
+            "seed_counter": params.seed_counter,
+            "build_indexes": params.build_indexes,
+            "include_values": params.include_values,
+            "acknowledgePhi": params.acknowledge_phi,
+            "max_nodes": params.max_nodes,
+            "max_rows": params.max_rows,
+            "namespace": params.namespace,
+        });
+        let iris = self.target_conn()?;
+        let client = self.conn_client(&iris)?;
+        let result = storage_map::handle(&iris, client.as_ref(), &p, self).await;
+        self.record_call("iris_storage_map", result.is_ok());
+        // A gate the handler runs (`gate_tree`, the compile-time gate) leaves with `refusal`.
+        result.map(|r| self.classify_answer(r))
+    }
 }
 
 #[tool_handler]
@@ -12420,6 +12564,11 @@ impl IrisTools {
             "resolve_storage",
             params::batch7::ResolveStorageParams,
             resolve_storage
+        );
+        dispatch!(
+            "iris_storage_map",
+            params::batch8::IrisStorageMapParams,
+            iris_storage_map
         );
         dispatch!(
             "stream_inspect",

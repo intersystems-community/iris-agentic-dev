@@ -130,6 +130,7 @@ pub const SETTINGS: &[SettingDecl] = &[
     decl("policy.*.allow", Loosening, "lists the categories the server permits", "[policy.x]\nallow = [\"query\"]\n"),
     decl("policy.*.dataPolicy", Loosening, "allow or redact lets PHI-capable tools run", "[policy.x]\ndataPolicy = \"allow\"\n"),
     decl("policy.*.dataPolicyKillAllowlist", Loosening, "exempts patterns from the kill blocklist", "[policy.x]\ndataPolicyKillAllowlist = [\"^X\"]\n"),
+    decl("policy.*.allowDynamicMapGlobals", Loosening, "allows dynamic global references in storage maps", "[policy.x]\nallowDynamicMapGlobals = true\n"),
     decl("policy.*.globalBlocklist", Tightening, "adds patterns to the blocklist", "[policy.x]\nglobalBlocklist = [\"^X\"]\n"),
     decl("policy.*.irisAudit", Tightening, "adds an audit record per call", "[policy.x]\nirisAudit = true\n"),
     // ── [instance.<server>] ──────────────────────────────────────────────────────────────────
@@ -226,6 +227,8 @@ pub const LAUNCH_SETTINGS: &[(&str, SettingClass, &str)] = &[
     ("IAD_THROWAWAY_IMAGE", Neutral, "test hook: the throwaway container image"),
     ("IRIS_INFO_MAX_DOCUMENTS", Neutral, "how many documents iris_info lists"),
     ("IRIS_TELEMETRY_BUFFER_SIZE", Neutral, "size of the in-memory call history"),
+    ("IAD_STORAGE_CORPUS", Neutral, "test hook: storage-map corpus directory (spec 172)"),
+    ("IAD_REGEN_GOLDEN", Neutral, "test hook: regenerate golden files (spec 172)"),
 ];
 
 /// Does a `read_only` value (the file key or `IAD_READ_ONLY`) ask for strict read-only?
@@ -975,6 +978,7 @@ pub fn loosening_settings(table: &toml::Table) -> Vec<String> {
                 ("writeTools", true),
                 ("destructiveTools", true),
                 ("compileTimeGate", false),
+                ("allowDynamicMapGlobals", true),
             ] {
                 if flag(p, k) == Some(loosens_when) {
                     push(key(k), loosens_when.to_string());

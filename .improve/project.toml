@@ -153,6 +153,7 @@ tasks = [
   "SKILL-48", "SKILL-49", "SKILL-50", "SKILL-51",
   "SKILL-52", "SKILL-53", "SKILL-54", "SKILL-55", "SKILL-56", "SKILL-57", "SKILL-58", "SKILL-59",
   "SKILL-60", "SKILL-61", "SKILL-67", "SKILL-68", "SKILL-69",
+  "SKILL-70", "SKILL-71", "SKILL-72", "SKILL-73", "SKILL-74",
 ]
 command = [
   "python3", "-m", "tests.e2e.skill_eval.ladder",
