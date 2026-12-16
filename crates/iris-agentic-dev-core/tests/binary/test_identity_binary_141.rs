@@ -6,7 +6,7 @@
 //! and the test reads what iad *sent*. No IRIS is needed.
 
 use iris_agentic_dev_core::testing::McpSession;
-use iris_agentic_dev_core::tools::exec::SERVICE_ACCOUNT_TOOLS;
+use iris_agentic_dev_core::tools::exec::{SERVICE_ACCOUNT_TOOLS, TERMINAL_UTF8_IO};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -142,9 +142,12 @@ fn the_docker_path_sends_the_login_guard_first_and_no_password() {
 
     let stdin = rig.log("docker.stdin");
     let first = stdin.lines().next().unwrap_or_default();
+    // #222: the UTF-8 call opens the line, caught so it cannot skip the guard, and the guard follows.
     assert!(
-        first.starts_with("Set %iad=$SYSTEM.Security.Login(\"svc\")"),
-        "the first stdin line is the guard, got {first:?}; full stdin: {stdin:?}; answer: {answer}"
+        first
+            .strip_prefix(TERMINAL_UTF8_IO)
+            .is_some_and(|rest| rest.starts_with(" Set %iad=$SYSTEM.Security.Login(\"svc\")")),
+        "the first stdin line is the UTF-8 call, then the guard, got {first:?}; full stdin: {stdin:?}; answer: {answer}"
     );
     assert!(
         stdin.contains("Write 1"),
@@ -194,8 +197,10 @@ fn ssh_from_the_operator_file_is_batch_mode_with_a_checked_key_and_the_guard_fir
     assert!(argv.contains("stub.example"), "{argv:?}");
     let stdin = rig.log("ssh.stdin");
     assert!(
-        stdin.starts_with("Set %iad=$SYSTEM.Security.Login(\"svc\")"),
-        "the guard is the first line sent: {stdin:?}"
+        stdin
+            .strip_prefix(TERMINAL_UTF8_IO)
+            .is_some_and(|rest| rest.starts_with(" Set %iad=$SYSTEM.Security.Login(\"svc\")")),
+        "the first line sent is the UTF-8 call, then the guard: {stdin:?}"
     );
     assert!(
         rig.log("docker.argv").is_empty(),

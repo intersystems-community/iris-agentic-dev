@@ -352,8 +352,9 @@ jobs:
 
   e2e-tests:
     runs-on: ubuntu-latest
-    # A green run takes about 25 minutes; a hung live test once held the job for 1h50.
-    timeout-minutes: 90
+    # A green run took 73 minutes on 2026-12-12; the storage-map live tests (172, 173) add about 23,
+    # and 90 cut off the first master run after them. A hung live test once held the job for 1h50.
+    timeout-minutes: 130
     if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/fix/') || startsWith(github.ref, 'refs/heads/release/')
     # Three-version matrix — catches API compatibility regressions across IRIS generations.
     # NOTE: community image licenses expire ~150 days after image publish date. When an image
