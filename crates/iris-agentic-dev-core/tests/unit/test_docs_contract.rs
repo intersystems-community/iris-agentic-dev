@@ -398,10 +398,74 @@ const NOT_OUR_CODES: &[&str] = &[
 /// the harder standard. Everything else is checked here as a code. The two tests partition the
 /// tokens between them, so none falls through both.
 fn is_env_var(tok: &str) -> bool {
-    (tok.starts_with("IRIS_") || tok.starts_with("IAD_") || tok.starts_with("OBJECTSCRIPT_"))
+    ((tok.starts_with("IRIS_") || tok.starts_with("IAD_") || tok.starts_with("OBJECTSCRIPT_"))
         && env_var_mentions(tok)
             .iter()
-            .any(|m| *m == Mention::Read || *m == Mention::Written)
+            .any(|m| *m == Mention::Read || *m == Mention::Written))
+        || plugin_script_reads(tok)
+}
+
+/// The plugin's hook scripts (`scripts/*.sh`), which ship with the Claude Code plugin and read
+/// variables of their own (`IRIS_DEV_NUDGE`, `IRIS_AUTO_COMPILE`, `XDG_STATE_HOME`).
+fn plugin_scripts() -> &'static str {
+    static SRC: OnceLock<String> = OnceLock::new();
+    SRC.get_or_init(|| {
+        let mut files = Vec::new();
+        walk(
+            &repo_root().join("scripts"),
+            &|p| p.extension().is_some_and(|e| e == "sh"),
+            &mut files,
+        );
+        files.sort();
+        files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+/// Does shell source expand `$name` or `${name...}`? A name that only appears in a comment or a
+/// string does not count, and `$NAMEX` is another variable.
+fn script_reads_in(src: &str, name: &str) -> bool {
+    let re = Regex::new(&format!(
+        r"\$\{{?{}(?:[^A-Za-z0-9_]|$)",
+        regex::escape(name)
+    ))
+    .unwrap();
+    src.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .any(|l| re.is_match(l))
+}
+
+fn plugin_script_reads(name: &str) -> bool {
+    script_reads_in(plugin_scripts(), name)
+}
+
+/// A variable a shipped plugin script reads is read, so the docs may name it. A mention in a
+/// comment, or a longer name that starts with it, is not a read.
+#[test]
+fn a_variable_a_plugin_script_expands_counts_as_read() {
+    assert!(script_reads_in(
+        r#"case "${IRIS_DEV_NUDGE:-}" in"#,
+        "IRIS_DEV_NUDGE"
+    ));
+    assert!(script_reads_in(
+        r#"[[ "$IRIS_AUTO_COMPILE" == x ]]"#,
+        "IRIS_AUTO_COMPILE"
+    ));
+    assert!(script_reads_in("x=$XDG_STATE_HOME", "XDG_STATE_HOME"));
+    assert!(!script_reads_in(
+        "# unset IRIS_DEV_NUDGE to stop it",
+        "IRIS_DEV_NUDGE"
+    ));
+    assert!(!script_reads_in("echo $IRIS_DEV_NUDGEX", "IRIS_DEV_NUDGE"));
+    assert!(!script_reads_in("echo IRIS_DEV_NUDGE", "IRIS_DEV_NUDGE"));
+    assert!(
+        plugin_script_reads("IRIS_DEV_NUDGE"),
+        "scripts/iad-nudge.sh reads it"
+    );
+    assert!(!plugin_script_reads("IRIS_NOT_A_REAL_VARIABLE"));
 }
 
 /// Does the source hold `tok` as a string literal of its own (`"CODE"`) or at the start of one
@@ -760,7 +824,7 @@ fn every_documented_env_var_is_read_somewhere() {
 
     for (name, at) in &documented {
         let mentions = env_var_mentions(name);
-        if mentions.contains(&Mention::Read) {
+        if mentions.contains(&Mention::Read) || plugin_script_reads(name) {
             continue;
         }
         // The `IRIS_` prefix also fits error codes (`IRIS_UNREACHABLE`) and header names. A token
@@ -783,8 +847,8 @@ fn every_documented_env_var_is_read_somewhere() {
     assert!(
         bad.is_empty(),
         "{} documented environment variable(s) are not read by the binary:\n  {}\n\
-         Reading means `env::var(\"NAME\")`, `env::var_os`, clap's `env = \"NAME\"`, or \
-         `log_store::read_inline_threshold`.",
+         Reading means `env::var(\"NAME\")`, `env::var_os`, clap's `env = \"NAME\"`, \
+         `log_store::read_inline_threshold`, or `$NAME` in a plugin script (`scripts/*.sh`).",
         bad.len(),
         bad.join("\n  ")
     );
