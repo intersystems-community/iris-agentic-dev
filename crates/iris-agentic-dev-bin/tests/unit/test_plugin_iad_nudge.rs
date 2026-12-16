@@ -376,3 +376,72 @@ fn the_hook_answers_inside_its_budget() {
         "one Bash call waits {each:?} for the nudge"
     );
 }
+
+/// Security review of c90a9424: a gap row keeps the command, and commands carry credentials. The
+/// log redacts the common shapes and is readable by its owner only.
+#[cfg(unix)]
+#[test]
+fn the_gap_log_redacts_credentials_and_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("redact");
+    let cases = [
+        "curl -s -u _SYSTEM:hunter2 http://h:52773/api/atelier/v1/  # iad-gap: a",
+        "curl -s --user admin:hunter2 http://h/api/atelier/  # iad-gap: b",
+        "curl -s http://admin:hunter2@h:52773/api/atelier/v1/  # iad-gap: c",
+        r#"curl -H "Authorization: Basic aHVudGVyMg==" http://h/api/atelier/  # iad-gap: d"#,
+        "IRIS_PASSWORD=hunter2 docker exec c iris session IRIS  # iad-gap: e",
+        r#"docker exec c iris session IRIS 'Do ##class(Security.Users).ChangePassword("_SYSTEM","hunter2","x")'  # iad-gap: f"#,
+        "docker exec c irispython x.py --password hunter2  # iad-gap: g",
+    ];
+    for cmd in cases {
+        assert_eq!(nudge_in(&dir, cmd, "s1"), None, "{cmd}");
+    }
+    let state = dir.join(".local/state/iris-agentic-dev");
+    let log = state.join("iad-gaps.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.lines().count(), cases.len(), "{text}");
+    assert!(
+        !text.contains("hunter2") && !text.contains("aHVudGVyMg"),
+        "{text}"
+    );
+    assert!(text.contains("[REDACTED]"), "{text}");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&log), 0o600, "the log is the owner's only");
+    assert_eq!(mode(&state), 0o700);
+}
+
+fn uid() -> String {
+    let out = Command::new("id").arg("-u").output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Security review of c90a9424: the per-session markers lived in a shared `/tmp/iad-nudge`, where
+/// another user could plant the directory, or a symlink in it, and have the marker write truncate
+/// a file of ours. The directory is per user, mode 700, and refused when it is a symlink.
+#[cfg(unix)]
+#[test]
+fn the_marker_directory_is_private_and_a_planted_symlink_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("markers");
+    let cmd = "docker exec c iris session IRIS 'write 1'";
+    nudge_in(&dir, cmd, "s1").unwrap();
+    let markers = dir.join(format!("iad-nudge-{}", uid()));
+    let meta = std::fs::symlink_metadata(&markers).expect("the marker directory");
+    assert!(meta.is_dir());
+    assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    assert!(markers.join("s1.execute").exists());
+
+    // A planted symlink: the hook must not write through it, and still gives the full note.
+    let planted = scratch("markers-planted");
+    let elsewhere = planted.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, planted.join(format!("iad-nudge-{}", uid()))).unwrap();
+    for _ in 0..2 {
+        let note = nudge_in(&planted, cmd, "s1").unwrap();
+        assert!(
+            note.trim().contains('\n'),
+            "no marker, so the full note: {note}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}

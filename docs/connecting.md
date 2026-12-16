@@ -1211,7 +1211,8 @@ a session each repeat is one line. It needs `jq` on PATH, like the compile-on-sa
 nothing without it. When iad cannot do what the command does, the agent can add
 `# iad-gap: <why>` to the command. The hook then stays quiet and appends the reason to
 `~/.local/state/iris-agentic-dev/iad-gaps.jsonl` (under `$XDG_STATE_HOME` when that is set), which
-gives a list of what iad is missing.
+gives a list of what iad is missing. Credentials in the logged command (`-u user:pass`, `user:pass@`
+in a URL, an Authorization header, `password=`) are masked, and the file is readable by you only.
 
 ### Claude Code on Windows: the plugin and the extension together
 

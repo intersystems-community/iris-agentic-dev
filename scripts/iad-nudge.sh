@@ -54,22 +54,48 @@ tool_for() {
     fi
 }
 
-log_gap() {
-    local state="${XDG_STATE_HOME:-$HOME/.local/state}/iris-agentic-dev"
-    mkdir -p "$state" || return
-    jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" --arg cwd "$PWD" --arg why "$1" \
-        --arg command "${CMD:0:500}" '{at: $at, cwd: $cwd, why: $why, command: $command}' \
-        >>"$state/iad-gaps.jsonl"
+# Commands carry credentials, so a gap row keeps the command only after the common shapes are
+# masked: `-u`/`--user` values, `user:pass@` in a URL, an Authorization header, a password, secret,
+# token or API key given with `=`, `:` or a space, and the arguments of a `...Password(` call.
+# Best effort: the log is also readable by its owner only.
+redact() {
+    local p='[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]'
+    local key="(${p}|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])"
+    printf '%s' "$1" | sed -E \
+        -e 's/(-u|--user)([[:space:]]+|=)[^[:space:]]+/\1\2[REDACTED]/g' \
+        -e 's#(://)[^/@[:space:]]+@#\1[REDACTED]@#g' \
+        -e "s/([Aa]uthorization:[[:space:]]*)([A-Za-z]+[[:space:]]+)?[^\"'[:space:]]+/\1[REDACTED]/g" \
+        -e "s/(${p}\()[^)]*/\1[REDACTED]/g" \
+        -e "s/${key}([\"']?[[:space:]]*[=:][[:space:]]*|[[:space:]]+)[^[:space:]&;\"')]+/\1\2[REDACTED]/g"
 }
 
-# True if this session already had the full note for this kind; marks it otherwise.
+log_gap() {
+    local state="${XDG_STATE_HOME:-$HOME/.local/state}/iris-agentic-dev"
+    local command
+    command=$(redact "$CMD")
+    (
+        umask 077
+        mkdir -p "$state" && chmod 700 "$state" || exit
+        jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" --arg cwd "$PWD" --arg why "$1" \
+            --arg command "${command:0:500}" '{at: $at, cwd: $cwd, why: $why, command: $command}' \
+            >>"$state/iad-gaps.jsonl" && chmod 600 "$state/iad-gaps.jsonl"
+    )
+}
+
+# True if this session already had the full note for this kind; marks it otherwise. The markers
+# live in a directory of this user's own, mode 700. One that is a symlink or someone else's is
+# refused (no marker, so the full note again), and a marker never opens an existing path.
 seen() {
     local dir="${TMPDIR:-/tmp}"
-    dir="${dir%/}/iad-nudge"
+    dir="${dir%/}/iad-nudge-$(id -u)"
+    if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+        mkdir -m 700 "$dir" || return 1
+    fi
+    [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || return 1
     local safe
     safe=$(printf '%s' "$SESSION_ID" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-80)
     [[ -e "$dir/$safe.$1" ]] && return 0
-    mkdir -p "$dir" && : >"$dir/$safe.$1"
+    (set -C && : >"$dir/$safe.$1")
     return 1
 }
 
