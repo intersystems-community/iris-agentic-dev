@@ -185,6 +185,25 @@ fn a_bypass_is_told_which_iad_tool_to_use() {
             "iris_execute",
         ),
         ("cd /tmp && docker exec c irissession IRIS", "iris_execute"),
+        // Each piped or chained part is checked on its own, so a quiet first command (`cat`,
+        // `echo`) no longer hides the bypass after it.
+        (
+            "cat /tmp/x.mac | docker exec -i c iris session IRIS -U USER",
+            "iris_execute",
+        ),
+        (
+            "echo 'write 1' && docker exec c iris session IRIS -U USER < /tmp/in",
+            "iris_execute",
+        ),
+        // Quoted text is ignored, except inside `exec ... sh -c`, which quotes the bypass itself.
+        (
+            "docker exec careconnect-ivg-iris bash -c \"iris session IRIS -U%SYS <<'EOF'\nwrite 1\nEOF\"",
+            "iris_execute",
+        ),
+        (
+            "docker exec c sh -c 'irispython /tmp/x.py'",
+            "iris_execute",
+        ),
     ];
     for (i, (command, tool)) in cases.iter().enumerate() {
         let note = nudge(&format!("bypass{i}"), command)
@@ -204,6 +223,13 @@ fn ordinary_commands_get_no_note() {
         "cargo test --features testing --test unit",
         "echo docker exec c iris session IRIS",
         "docker exec c ls /usr/irissys/mgr/irisession",
+        // The pattern inside quoted text or a heredoc body is not a command.
+        "cd repo && git commit -q -m \"fix: the nudge\nnow sees docker exec c iris session IRIS\" && git log -1",
+        "cd repo && python3 - <<'EOF'\ns = 'docker exec c iris session IRIS'\nEOF",
+        "perl -pi -e 's/docker exec c iris session IRIS/x/' notes.md",
+        // Atelier needs a curl that runs, not one in a string.
+        r#"rg -n "curl -s http://h/api/atelier/v1/" docs/ ; ls"#,
+        r#"python3 -c "print('curl http://h/api/atelier/')""#,
     ]
     .iter()
     .enumerate()
