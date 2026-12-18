@@ -152,6 +152,13 @@ fn every_marker_error_has_a_code_and_a_remedy() {
             ERR_SERVICE_ACCOUNT_IDENTITY_MISMATCH,
             "irisowner",
         ),
+        (
+            MarkerError::NotRun {
+                output: "Access Denied".into(),
+            },
+            "EXECUTION_FAILED",
+            "Access Denied",
+        ),
     ];
     for (err, code, remedy) in cases {
         assert_eq!(err.code(), code);
