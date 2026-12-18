@@ -338,6 +338,11 @@ pub enum MarkerError {
     TerminalDenied,
     /// The marker names another user.
     Mismatch { ran_as: String },
+    /// No service account and no marker: the session ended before iad's first line ran, so the
+    /// code did not run either. `output` is what the terminal printed instead, in the locale's
+    /// language, for example a password prompt or "Access Denied" for a namespace that does not
+    /// exist (#221).
+    NotRun { output: String },
 }
 
 impl MarkerError {
@@ -347,6 +352,7 @@ impl MarkerError {
             Self::TerminalLoginRequired => ERR_DOCKER_TERMINAL_LOGIN_REQUIRED,
             Self::TerminalDenied => ERR_SERVICE_ACCOUNT_TERMINAL_DENIED,
             Self::Mismatch { .. } => ERR_SERVICE_ACCOUNT_IDENTITY_MISMATCH,
+            Self::NotRun { .. } => "EXECUTION_FAILED",
         }
     }
 
@@ -369,6 +375,10 @@ impl MarkerError {
             ),
             Self::Mismatch { ran_as } => format!(
                 "The terminal reports it ran as {ran_as}, not as {who}."
+            ),
+            Self::NotRun { output } => format!(
+                "The terminal ended the session before iad's first line ran, so the code did not \
+                 run. The terminal printed: {output}"
             ),
         }
     }
@@ -393,9 +403,11 @@ pub struct IdentityMarker {
 ///
 /// With `expected` set (a service account), the marker must be there and must name that user (case
 /// is not significant: IRIS user names are case-insensitive), or the call failed before the agent's
-/// code. With none, a marker is reported when there is one. Only the first marker counts: the guard
-/// is the first line sent, so it is the first thing written, and output that imitates the marker
-/// further down does not pick the identity.
+/// code. With none, the marker must be there too, or the session ended before iad's first line
+/// and the code did not run ([`MarkerError::NotRun`]). The prompt text only picks the more
+/// specific [`MarkerError::TerminalLoginRequired`], where IRIS prints it in English. Only the
+/// first marker counts: the guard is the first line sent, so it is the first thing written, and
+/// output that imitates the marker further down does not pick the identity.
 pub fn split_identity_marker(
     raw: &str,
     expected: Option<&str>,
@@ -412,9 +424,8 @@ pub fn split_identity_marker(
         }
         return match expected {
             Some(_) => Err(MarkerError::LoginFailed),
-            None => Ok(IdentityMarker {
-                user: None,
-                rest: raw.to_string(),
+            None => Err(MarkerError::NotRun {
+                output: crate::iris::connection::strip_iris_banner(raw),
             }),
         };
     };
@@ -1121,6 +1132,9 @@ impl ExecContext {
                             continue;
                         }
                         let mut err = ExecError::new(m.code(), m.message(self.expected.as_deref()));
+                        if let (MarkerError::NotRun { .. }, Some(h)) = (m, http_err.as_deref()) {
+                            err.extra.insert("http_error".into(), json!(h));
+                        }
                         err.identity = Some(Box::new(IdentityReport {
                             user: self.expected.clone().unwrap_or_default(),
                             source,

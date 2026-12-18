@@ -165,14 +165,55 @@ fn a_marker_for_another_user_is_a_mismatch_that_names_who_ran() {
 }
 
 #[test]
-fn with_no_service_account_the_marker_reports_the_os_user_and_a_missing_one_is_not_an_error() {
+fn with_no_service_account_the_marker_reports_the_os_user() {
     let raw = session(&["IAD-ID:irisowner", "hello"]);
     let m = split_identity_marker(&raw, None).unwrap();
     assert_eq!(m.user.as_deref(), Some("irisowner"));
     assert!(!m.rest.contains("IAD-ID:"));
+}
 
-    let none = split_identity_marker(&session(&["hello"]), None).unwrap();
-    assert_eq!(none.user, None);
+// #221: what `iris session` printed when it ended before iad's first line, captured on 2026.2
+// and 2026.3. A namespace that does not exist ends it in any locale; a terminal that wants a
+// password ends it after two tries.
+const NO_NAMESPACE_ENUW: &str = "\nNode: 60fd011eaf64, Instance: IRIS\n\nAccess Denied";
+const NO_NAMESPACE_JPUW: &str =
+    "\nノード: 137f09d3b79c インスタンス: IRIS\n\nアクセスが拒否されました。";
+const PASSWORD_ENUW: &str = "\nNode: 623b3f50a2b5, Instance: IRIS\n\nUsername: \nPassword: \nAccess Denied\n\nUsername: \nPassword: \nAccess Denied";
+const PASSWORD_JPUW: &str = "\nノード: 137f09d3b79c インスタンス: IRIS\n\nユーザ名:\nパスワード:\nアクセスが拒否されました。\n\nユーザ名:\nパスワード:\nアクセスが拒否されました。";
+
+#[test]
+fn with_no_service_account_a_missing_marker_means_the_code_did_not_run() {
+    let no_prompt = session(&["hello"]);
+    for (raw, shown) in [
+        (NO_NAMESPACE_ENUW, "Access Denied"),
+        (NO_NAMESPACE_JPUW, "アクセスが拒否されました。"),
+        (PASSWORD_JPUW, "パスワード:"),
+        (no_prompt.as_str(), "hello"),
+    ] {
+        let err = split_identity_marker(raw, None).unwrap_err();
+        assert!(
+            matches!(err, MarkerError::NotRun { .. }),
+            "{raw:?}: {err:?}"
+        );
+        assert_eq!(err.code(), "EXECUTION_FAILED");
+        let msg = err.message(None);
+        assert!(msg.contains("did not run"), "{msg}");
+        assert!(
+            msg.contains(shown),
+            "the terminal's own words give the reason: {msg}"
+        );
+        assert!(
+            !msg.contains("Node:") && !msg.contains("ノード:"),
+            "the banner is not part of the reason: {msg}"
+        );
+    }
+}
+
+#[test]
+fn with_no_service_account_an_english_password_prompt_keeps_its_own_code() {
+    let err = split_identity_marker(PASSWORD_ENUW, None).unwrap_err();
+    assert_eq!(err, MarkerError::TerminalLoginRequired);
+    assert_eq!(err.code(), "DOCKER_TERMINAL_LOGIN_REQUIRED");
 }
 
 #[test]
