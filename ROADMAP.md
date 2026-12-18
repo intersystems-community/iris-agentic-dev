@@ -81,7 +81,7 @@ Specified or asked for, not scheduled.
 
 Recent releases. The full history is in [docs/release-notes/](docs/release-notes/).
 
-- **1.8.0** (2026-12-17): `iris_storage_map` reads, checks and edits the SQL storage maps that lay
+- **1.8.0** (2026-12-18): `iris_storage_map` reads, checks and edits the SQL storage maps that lay
   a table over existing globals, and `propose` drafts one with its index globals and collations.
   [Release notes](docs/release-notes/v1.8.0.md)
 - **1.7.2** (2026-12-09): a class can no longer put its storage on code-storage globals, a
