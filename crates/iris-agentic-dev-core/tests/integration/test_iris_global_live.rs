@@ -546,3 +546,52 @@ async fn test_get_with_a_crafted_global_name_runs_nothing() {
         "a read killed a global: {still}"
     );
 }
+
+// ── #254: a $List value comes back with its elements ─────────────────────────
+
+/// `$ListBuild("山田商店",12000,,"abc")` stores the Japanese element as UTF-16 code units, so the
+/// raw value does not read as text. `get` returns the elements as `list`, single node and
+/// subtree; a plain value has no `list`, and `value` stays the raw bytes.
+#[tokio::test]
+#[ignore]
+async fn test_get_list_value_254() {
+    let Some((conn, client)) = make_conn() else {
+        eprintln!("IRIS_HOST not set — skipping");
+        return;
+    };
+    let set_code = r#" Set ^IrisDevTest.GlobalL254(1)=$ListBuild($Char(23665,30000,21830,24215),12000,,"abc"),^IrisDevTest.GlobalL254(2)="plain",^IrisDevTest.GlobalL254(3)=$ListBuild("")
+ Write "ok",$C(10)"#;
+    let set = conn.execute_via_generator(set_code, "USER", &client).await;
+
+    let mut one = make_params("get", "IrisDevTest.GlobalL254");
+    one.subscripts = Some(vec!["1".to_string()]);
+    let single = handle_iris_global(&conn, &client, &one, Ok(())).await;
+
+    let mut all = make_params("get", "IrisDevTest.GlobalL254");
+    all.subtree = Some(true);
+    let subtree = handle_iris_global(&conn, &client, &all, Ok(())).await;
+
+    let _ = conn
+        .execute_via_generator(" Kill ^IrisDevTest.GlobalL254", "USER", &client)
+        .await;
+
+    assert!(set.is_ok(), "set: {set:?}");
+    assert_eq!(single["success"], true, "{single}");
+    assert_eq!(
+        single["list"],
+        serde_json::json!(["山田商店", "12000", null, "abc"]),
+        "{single}"
+    );
+    assert!(
+        !single["value"].as_str().unwrap_or("").contains("山田商店"),
+        "value must stay the raw bytes: {single}"
+    );
+
+    assert_eq!(subtree["success"], true, "{subtree}");
+    let nodes = subtree["nodes"].as_array().expect("nodes");
+    assert_eq!(nodes.len(), 3, "{subtree}");
+    assert_eq!(nodes[0]["list"], single["list"], "{subtree}");
+    assert_eq!(nodes[1]["value"], "plain", "{subtree}");
+    assert!(nodes[1].get("list").is_none(), "{subtree}");
+    assert_eq!(nodes[2]["list"], serde_json::json!([""]), "{subtree}");
+}

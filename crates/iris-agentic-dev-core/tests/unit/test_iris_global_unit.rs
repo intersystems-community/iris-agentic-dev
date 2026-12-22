@@ -1436,7 +1436,9 @@ fn parse_subtree_output_reports_output_cut_by_the_cap() {
 #[test]
 fn build_subtree_get_code_writes_base64_not_the_raw_value() {
     let code = build_subtree_get_code("^MyApp", 100);
-    assert_eq!(code.matches("Base64Encode").count(), 2, "{code}");
+    // Two sites (the base node and each descendant), each encoding the value and, for a `$List`,
+    // its elements (#254).
+    assert_eq!(code.matches("Base64Encode").count(), 4, "{code}");
     assert!(!code.contains(r#"_@node,"#), "{code}");
     assert!(!code.contains(r#"_@baseRef,"#), "{code}");
 }

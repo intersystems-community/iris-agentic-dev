@@ -2651,12 +2651,19 @@ pub struct IrisGlobalGetOk {
     pub defined: bool,
     /// `null` when `defined` is `false`.
     pub value: Option<String>,
+    /// The elements when `value` is a non-empty `$List` (`null` for an element with no value);
+    /// absent otherwise. `value` is the raw bytes either way (#254).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<Vec<Option<String>>>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IrisGlobalSubtreeNode {
     pub path: String,
     pub value: String,
+    /// As in a single-node `get`: the elements when `value` is a non-empty `$List` (#254).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<Vec<Option<String>>>,
 }
 
 /// action=get with `subtree: true`: a descendant-node walk via `$Query`.
