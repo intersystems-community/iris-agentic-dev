@@ -6,9 +6,9 @@
 //! staged under it run, and only an instance with none gets a root of its own for the run, under
 //! `<mgr>/Temp`, removed afterwards with the old value (none) put back.
 //!
-//! What `RunTest` runs is decided by the files in `<root>/<suite>/`, not by the compiled classes:
-//! measured on 2025.3 and 2026.2, a class that exists only in the database is not run by any
-//! spec form under `/noload`. That gap predates 141 and is not tested here.
+//! Under the root the instance has, what `RunTest` runs is decided by the files in
+//! `<root>/<suite>/`, not by the compiled classes. On iad's own root the run names the compiled
+//! classes instead, with `/norecursive` (#253, `test_iris_test_compiled_253_live.rs`).
 //!
 //! The server and the container come from the environment, so the same test runs on a fresh
 //! CI-like container and on iris-dev-iris:

@@ -445,10 +445,12 @@ fn coverage_run_code_keeps_the_test_path_data() {
         "a newline must not start a statement: {code}"
     );
     let ok = build_coverage_run_code(&routines, "MyApp.Tests", "USER");
+    // The pattern and flags reach RunTest through iadSpec and iadFlags (#253).
     assert!(
-        ok.contains("RunTest(\"MyApp.Tests\",\"/verbose=1/nodelete/noload\",\"\")"),
+        ok.contains("iadSpec=\"MyApp.Tests\",iadFlags=\"/verbose=1/nodelete/noload\""),
         "{ok}"
     );
+    assert!(ok.contains("RunTest(iadSpec,iadFlags,\"\")"), "{ok}");
 }
 
 /// B2/B3: write- and destructive-tier tools whose splices reach past their own operation.

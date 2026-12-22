@@ -130,6 +130,7 @@ mod test_iris_audit;
 mod test_iris_doc_depth_unit;
 mod test_iris_global_unit;
 mod test_iris_production_params;
+mod test_iris_test_compiled_253;
 mod test_iris_test_http;
 mod test_isolation_141;
 mod test_journal_redact_141;

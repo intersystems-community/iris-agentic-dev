@@ -774,6 +774,12 @@ In that case `iris_test` neither reads nor stops that monitor.
 pattern with a separator; any local user on that host could write there, and the pattern was
 spliced in without a `..` check. `iris_coverage` takes `test_path` through the same rule.
 
+When `^UnitTestRoot` is not set, or names no directory, the run gets an empty root of its own, and
+`iris_test` gives `RunTest` the compiled, non-abstract `%UnitTest.TestCase` subclasses the pattern
+names: the class, the package and its subpackages, or a `*` prefix. They run from the database, so
+no source file is needed. A root the instance already has is used as it is, so suites staged under it
+run as before. `iris_coverage` runs its `test_path` the same way.
+
 ---
 
 ### `iris_coverage`
