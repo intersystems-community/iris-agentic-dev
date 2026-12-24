@@ -105,11 +105,11 @@ pub enum ClientKind {
     /// A connection probe: connect in 5 s, answer in 10 s. Built by [`probe_session`], which gives it
     /// a CSP jar of its own.
     Probe,
-    /// `iris_search`'s synchronous request: no client timeout (the request sets its own), no cookies.
+    /// `iris_search`'s synchronous request: no client timeout (the request sets its own).
     Search,
     /// The one credentialed request discovery makes to a listener that identified itself: 2 s.
     Scan,
-    /// Concurrent document reads: 5 s, no cookies.
+    /// Concurrent document reads: 5 s.
     Batch,
     /// A request whose raw `Set-Cookie` headers are wanted: no timeout, no cookies.
     Raw,
@@ -163,9 +163,9 @@ pub fn client_with_store(
             store,
         ),
         ClientKind::Scan => b.timeout(Duration::from_secs(2)),
-        ClientKind::Search | ClientKind::Raw => b,
-        ClientKind::Batch => b.timeout(Duration::from_secs(5)),
-        ClientKind::Logout => jar(b, store),
+        ClientKind::Raw => b,
+        ClientKind::Batch => jar(b.timeout(Duration::from_secs(5)), store),
+        ClientKind::Search | ClientKind::Logout => jar(b, store),
         ClientKind::AdHoc => base_builder(true)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10)),

@@ -1926,7 +1926,7 @@ fn derive_capabilities_docker_only_flag() {
 }
 
 #[test]
-fn derive_capabilities_nopws_build() {
+fn derive_capabilities_ai_build_with_atelier() {
     use iris_agentic_dev_core::tools::derive_capabilities;
     let caps = derive_capabilities(
         Some("IRIS for UNIX (Ubuntu Server LTS for x86-64) 2026.2.0AI (Build 237U)"),
@@ -1934,9 +1934,9 @@ fn derive_capabilities_nopws_build() {
         None,
         None,
     );
-    assert_eq!(caps["private_web_server"], false);
-    assert_eq!(caps["atelier_rest"], false);
-    assert_eq!(caps["compile_path"], "docker_exec");
+    assert_eq!(caps["private_web_server"], true);
+    assert_eq!(caps["atelier_rest"], true);
+    assert_eq!(caps["compile_path"], "atelier");
 }
 
 #[test]

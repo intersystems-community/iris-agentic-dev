@@ -1,6 +1,6 @@
 # Roadmap
 
-**Reviewed for:** v1.8.0 on 2026-12-12
+**Reviewed for:** v1.8.1 on 2026-12-24
 
 Work is planned in monthly blocks, each with one theme. A block holds what I plan to finish that
 month, in order. Months are targets, not promises: a security fix or a bug that blocks people
@@ -81,6 +81,8 @@ Specified or asked for, not scheduled.
 
 Recent releases. The full history is in [docs/release-notes/](docs/release-notes/).
 
+- **1.8.1** (2026-12-24): bug fixes for results reported as success or with the wrong error, leaked CSP sessions and
+  AI Hub images. [Release notes](docs/release-notes/v1.8.1.md)
 - **1.8.0** (2026-12-18): `iris_storage_map` reads, checks and edits the SQL storage maps that lay
   a table over existing globals, and `propose` drafts one with its index globals and collations.
   [Release notes](docs/release-notes/v1.8.0.md)

@@ -350,7 +350,7 @@ mod classify_answers {
 /// Storing the text is an Atelier PUT, so a connection with no Atelier is told so before the model
 /// is asked to do anything the tool cannot finish.
 #[test]
-fn a_docker_only_or_no_private_web_server_connection_has_no_atelier() {
+fn only_a_docker_only_connection_has_no_atelier() {
     use iris_agentic_dev_core::iris::connection::{DiscoverySource, IrisConnection};
     use iris_agentic_dev_core::tools::nopws::atelier_unavailable;
     let conn = |url: &str, version: Option<&str>| {
@@ -361,7 +361,7 @@ fn a_docker_only_or_no_private_web_server_connection_has_no_atelier() {
     };
     assert!(atelier_unavailable(&conn("http://127.0.0.1:1", None)));
     assert!(atelier_unavailable(&conn("http://127.0.0.1:1/", None)));
-    assert!(atelier_unavailable(&conn(
+    assert!(!atelier_unavailable(&conn(
         "http://localhost:52773",
         Some("IRIS for UNIX 2026.2.0AI (Build 1)")
     )));

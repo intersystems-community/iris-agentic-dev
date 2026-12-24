@@ -948,6 +948,11 @@ impl ExecContext {
             }
         }
 
+        if let Some(c) = err.downcast_ref::<crate::iris::connection::CompileFailed>() {
+            return Err(ExecError::new("COMPILE_FAILED", c.0.clone())
+                .with("execution_path", json!("atelier")));
+        }
+
         let http_err = err.to_string();
         match fallback_decision(
             self.expected.is_some(),

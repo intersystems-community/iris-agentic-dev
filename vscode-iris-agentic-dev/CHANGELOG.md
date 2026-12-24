@@ -1,6 +1,28 @@
 # Changelog
 
-This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.3 installs server 1.8.0. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.4 installs server 1.8.1. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+
+## v1.8.1
+
+1.8.1 is a bug-fix release. Most of these bugs made iad report success, or the wrong error, for something that had failed.
+
+### Fixed
+
+- A docker exec call whose terminal session ended before iad's first line ran now fails with `EXECUTION_FAILED` and quotes what the terminal printed. It used to report success (#221).
+- A write, delete or compile that IRIS refused is now reported as an error in every IRIS locale. Under locales such as German, French or Russian it was reported as success (#234).
+- `iris_test` now runs compiled test classes on an instance with no `^UnitTestRoot`. It used to answer `NO_TESTS_FOUND` (#253).
+- `iris_global` `get` returns a `list` field with the elements of a `$List` value, so Unicode elements can be read (#254).
+- `iris_info` with `what=modified` works. It had failed with HTTP 405 on every call. System databases are left out, and `system_databases_omitted` says how many. An HTTP error from `iris_info` is now `HTTP_ERROR`, not `IRIS_UNREACHABLE` (#257).
+- A syntax error in `iris_execute` code now returns `COMPILE_FAILED` with the compiler's message. It used to say the code had run (#258).
+- The refusal for a system configuration or security global such as `^%SYS` no longer calls it a code-storage global (#259).
+- `iris_doc` multi-document `get`, `iris_search` and `iris_ws_open` reuse their CSP session. Each call used to open a new one, which could use up the license (#190).
+- A community `2026.2.0AI` image with a web server is no longer treated as having none, so `iris_doc` and `iris_symbols` work there (#165).
+
+### Thanks
+
+Tomo (@TomoOkuyama) wrote the fixes for #221, #234, #253 and #254, and reported #257, #258 and #259 with their causes.
+
+[v1.8.0...v1.8.1](https://github.com/intersystems-community/iris-agentic-dev/compare/v1.8.0...v1.8.1)
 
 ## v1.8.0
 

@@ -39,6 +39,7 @@ mod test_alias_account_172_live;
 mod test_attribution_live;
 mod test_benchmark_live;
 mod test_body_read_ack_171_live;
+mod test_bugs_181_live;
 mod test_cmd_live;
 mod test_codemode_gate_live;
 mod test_comparison_e2e;

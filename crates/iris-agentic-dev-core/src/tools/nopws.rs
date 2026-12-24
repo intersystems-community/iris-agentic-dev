@@ -16,16 +16,11 @@ pub fn nopws_is_active(docker_only: bool, no_pws_version: bool) -> bool {
     docker_only || no_pws_version
 }
 
-/// Atelier REST is out of reach for `iris`: the connection is `docker_only`, or the build has no
-/// private web server. The guard of every tool that needs Atelier (FR-010).
+/// Atelier REST is out of reach for `iris`: the connection is `docker_only`. The guard of every
+/// tool that needs Atelier (FR-010). The version string does not decide: a connection's version
+/// comes from an Atelier answer, and community `2026.2.0AI` images have a web server (#165).
 pub fn atelier_unavailable(iris: &crate::iris::connection::IrisConnection) -> bool {
-    nopws_is_active(
-        iris.base_url == "http://127.0.0.1:1" || iris.base_url.starts_with("http://127.0.0.1:1/"),
-        iris.version
-            .as_deref()
-            .map(|v| v.contains("2026.2.0AI"))
-            .unwrap_or(false),
-    )
+    iris.base_url == "http://127.0.0.1:1" || iris.base_url.starts_with("http://127.0.0.1:1/")
 }
 
 /// Build the NOPWS_ATELIER_REQUIRED structured error response (FR-010).

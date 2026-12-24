@@ -1075,20 +1075,9 @@ impl IrisConnection {
         }
         let compile_body: serde_json::Value =
             crate::iris::http::json_or_default(compile_resp).await;
-        let has_errors = compile_body["result"]["log"]
-            .as_array()
-            .map(|entries| {
-                entries.iter().any(|e| {
-                    e["type"]
-                        .as_str()
-                        .map(|t| t.eq_ignore_ascii_case("error"))
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-        if has_errors {
+        if let Some(err) = compile_failure(&compile_body) {
             scratch.release(self, client).await;
-            anyhow::bail!("compile errors: {:?}", compile_body["result"]["log"]);
+            return Err(CompileFailed(err).into());
         }
 
         // 3. Query via SQL
@@ -2111,6 +2100,34 @@ pub fn delete_outcome(status: reqwest::StatusCode, body: &str) -> DeleteOutcome 
         None => DeleteOutcome::Gone,
     }
 }
+
+/// The error of an `/action/compile` answer: an error entry in `result.log`, or `status.errors`,
+/// which is all some versions fill for a syntax error (#258).
+pub fn compile_failure(body: &serde_json::Value) -> Option<String> {
+    let logged = body["result"]["log"].as_array().is_some_and(|entries| {
+        entries.iter().any(|e| {
+            e["type"]
+                .as_str()
+                .is_some_and(|t| t.eq_ignore_ascii_case("error"))
+        })
+    });
+    if logged {
+        return Some(format!("compile errors: {}", body["result"]["log"]));
+    }
+    atelier_error_text(body, "compile failed").map(|e| format!("compile errors: {e}"))
+}
+
+/// The generated class did not compile, so none of the code ran.
+#[derive(Debug)]
+pub struct CompileFailed(pub String);
+
+impl std::fmt::Display for CompileFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CompileFailed {}
 
 /// Check an Atelier PUT response body for errors.
 /// Handles two error shapes: traditional status.errors array and the 2026.2 case where

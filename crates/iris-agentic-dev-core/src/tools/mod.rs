@@ -2760,15 +2760,11 @@ pub fn derive_capabilities(
     web_port: Option<u16>,
     web_prefix: Option<&str>,
 ) -> serde_json::Value {
-    // NoPWS: 2026.2.0AI builds shipped without a private web server (DPP-1192).
-    let no_pws = iris_version
-        .map(|v| {
-            // Matches e.g. "IRIS for UNIX (Ubuntu Server LTS for x86-64) 2026.2.0AI (Build 237U)"
-            v.contains("2026.2.0AI")
-        })
-        .unwrap_or(false);
+    // Enterprise 2026.2.0AI builds ship no private web server (DPP-1192) and community ones do, so
+    // the version is a hint only when there is no Atelier connection to show it (#165).
+    let no_pws = docker_only && iris_version.is_some_and(|v| v.contains("2026.2.0AI"));
 
-    let atelier_rest = !docker_only && !no_pws;
+    let atelier_rest = !docker_only;
 
     let compile_path = if atelier_rest {
         "atelier"

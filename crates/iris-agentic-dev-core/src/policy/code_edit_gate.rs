@@ -1093,14 +1093,36 @@ fn is_routine_reference(chars: &[char], pos: usize) -> bool {
     ROUTINE_CALL_COMMANDS.contains(&word.as_str())
 }
 
+/// The entries of [`CODE_STORAGE_GLOBALS`] that hold system configuration and security, not code.
+const SYSTEM_CONFIG_PATTERNS: &[&str] = &[
+    "^%SYS*",
+    "^%Library*",
+    "^%SYSTEM*",
+    "^ROLE",
+    "^USER",
+    "^SYS",
+    "^SYS.*",
+    "^SYSTEM",
+    "^SYSTEM.*",
+    "^IRIS.Sys.*",
+    "^IRIS.SysLog*",
+];
+
 fn error(_source: &str, matched: &str, server_name: &str) -> serde_json::Value {
-    serde_json::json!({
-        "success": false,
-        "error_code": ERROR_CODE,
-        "code_edit_blocked": true,
-        "server_name": server_name,
-        "matched": matched,
-        "message": format!(
+    let (message, remediation) = if SYSTEM_CONFIG_PATTERNS.contains(&matched) {
+        (
+            format!(
+                "Reading or writing a system configuration or security global through arbitrary \
+                 execution is refused (matched '{}') for server '{}'. This is a lexical check on \
+                 the text of the call, so it cannot tell a read from a write.",
+                matched, server_name
+            ),
+            "Read the setting through its %SYS or Config class, or in the \
+                            Management Portal.",
+        )
+    } else {
+        (
+            format!(
             "Reaching class or routine code through arbitrary execution is refused (matched '{}') \
              for server '{}'. This is a lexical check on the text of the call: it covers \
              %Dictionary.*Definition classes, $system.OBJ Load/Compile/UnCompile/Delete, \
@@ -1112,9 +1134,19 @@ fn error(_source: &str, matched: &str, server_name: &str) -> serde_json::Value {
              tools instead: they are auditable and SCM-gated.",
             matched, server_name
         ),
-        "remediation": "Read source with iris_doc (mode=\"get\") or iris_symbols; write it with \
+            "Read source with iris_doc (mode=\"get\") or iris_symbols; write it with \
                         iris_doc (mode=\"put\", which handles SCM checkout) and compile with \
                         iris_compile.",
+        )
+    };
+    serde_json::json!({
+        "success": false,
+        "error_code": ERROR_CODE,
+        "code_edit_blocked": true,
+        "server_name": server_name,
+        "matched": matched,
+        "message": message,
+        "remediation": remediation,
     })
 }
 

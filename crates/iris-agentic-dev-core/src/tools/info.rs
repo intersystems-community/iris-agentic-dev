@@ -184,6 +184,18 @@ pub fn shape_documents(
     result_json["documents"] = serde_json::Value::Array(docs);
 }
 
+/// The Atelier route for `what=modified`. IRIS takes one of these types, or `*` for all.
+pub fn modified_route(doc_type: Option<&str>) -> Result<String, String> {
+    let t = doc_type.unwrap_or("ALL").to_uppercase();
+    match t.as_str() {
+        "ALL" | "*" => Ok("/modified/*".to_string()),
+        "CLS" | "MAC" | "INT" | "INC" | "BAS" | "MVI" | "PY" => Ok(format!("/modified/{t}")),
+        _ => Err(format!(
+            "Unknown doc_type '{t}' for what=modified. Use: ALL, CLS, MAC, INT, INC, BAS, MVI, PY"
+        )),
+    }
+}
+
 pub async fn handle_iris_info(
     iris: &IrisConnection,
     client: &reqwest::Client,
@@ -197,7 +209,10 @@ pub async fn handle_iris_info(
             let cat = crate::tools::doc::docnames_route(p.doc_type.as_deref().unwrap_or("ALL"));
             iris.versioned_ns_url(ns, &format!("/docnames/{}", cat))
         }
-        "modified" => iris.versioned_ns_url(ns, "/modified/0"),
+        "modified" => match modified_route(p.doc_type.as_deref()) {
+            Ok(route) => iris.versioned_ns_url(ns, &route),
+            Err(msg) => return err_json("INVALID_PARAMS", &msg),
+        },
         "namespace" => iris.versioned_ns_url(ns, ""), // namespace metadata endpoint
         "metadata" => iris.atelier_url("/"), // root endpoint returns server metadata
         "jobs" => iris.versioned_ns_url(ns, "/jobs"),
@@ -220,8 +235,13 @@ pub async fn handle_iris_info(
     // start a background build and answer 202 with an empty result. Ask again until it is built.
     let mut attempts = 0;
     let resp = loop {
-        let resp = client
-            .get(&url)
+        // `modified` is a POST of the hashes the caller holds; none means "every document".
+        let request = if p.what == "modified" {
+            client.post(&url).json(&serde_json::json!([]))
+        } else {
+            client.get(&url)
+        };
+        let resp = request
             .basic_auth(&iris.username, Some(&iris.password))
             .send()
             .await
@@ -248,10 +268,7 @@ pub async fn handle_iris_info(
         );
     }
     if !resp.status().is_success() {
-        return err_json(
-            "IRIS_UNREACHABLE",
-            &format!("HTTP {} for {}", resp.status(), url),
-        );
+        return err_json("HTTP_ERROR", &format!("HTTP {} for {}", resp.status(), url));
     }
 
     let body: serde_json::Value = crate::iris::http::json_or_default(resp).await;
@@ -262,6 +279,14 @@ pub async fn handle_iris_info(
         );
     }
     let mut result_json = serde_json::json!({"success": true, "what": p.what, "namespace": ns, "result": body["result"]});
+    if p.what == "modified" {
+        // The system databases list every IRIS library class, half a megabyte of them.
+        if let Some(dbs) = result_json["result"]["content"].as_array_mut() {
+            let all = dbs.len();
+            dbs.retain(|d| d["dbsys"] != true);
+            result_json["system_databases_omitted"] = serde_json::json!(all - dbs.len());
+        }
+    }
 
     // Progressive disclosure (027): for what=documents, truncate the document list.
     // The document names are in result["content"] — flatten to a top-level "documents" key.

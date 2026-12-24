@@ -1381,6 +1381,9 @@ pub struct IrisInfoOk {
     pub inline_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_count: Option<usize>,
+    /// Present only for `what=modified`: how many system databases were left out of `result`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_databases_omitted: Option<u64>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

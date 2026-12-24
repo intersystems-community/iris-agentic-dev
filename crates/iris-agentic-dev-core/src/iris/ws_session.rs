@@ -490,20 +490,23 @@ async fn send_line(inner: &mut WsSessionInner, code: &str) -> Result<String, Mcp
 }
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Fetch a CSP session cookie by issuing a GET `/api/atelier/` with Basic auth.
-///
-/// Collects ALL `Set-Cookie` response headers and assembles them into a single
-/// `"k=v; k2=v2"` cookie string for use in the WS handshake.
+/// The cookie string for the WebSocket handshake. Every terminal of one account shares one CSP
+/// session, in a store of its own, which the exit path logs out (#190).
 async fn get_csp_session_cookie(conn: &IrisConnection) -> Result<String, McpError> {
-    // Use a fresh client without cookie_store so we can see raw Set-Cookie headers, checked the
-    // way this connection's own setting says (#127).
-    let client = conn
-        .client(crate::iris::http::ClientKind::Raw)
-        .map_err(|e| McpError::internal_error(format!("HTTP client build failed: {e}"), None))?;
+    let store = super::csp_session::store_for_identity(&format!(
+        "ws|{}",
+        super::csp_session::primary_identity_key(&conn.base_url, &conn.username, &conn.password)
+    ));
+    let client =
+        super::http::client_with_store(&conn.tls, super::http::ClientKind::Call, store.clone())
+            .map_err(|e| {
+                McpError::internal_error(format!("HTTP client build failed: {e}"), None)
+            })?;
 
-    let url = format!("{}/api/atelier/", conn.base_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
+    let url = reqwest::Url::parse(&conn.atelier_url("/"))
+        .map_err(|e| McpError::internal_error(format!("invalid Atelier URL: {e}"), None))?;
+    client
+        .get(url.clone())
         .basic_auth(&conn.username, Some(&conn.password))
         .send()
         .await
@@ -514,20 +517,10 @@ async fn get_csp_session_cookie(conn: &IrisConnection) -> Result<String, McpErro
             )
         })?;
 
-    // Collect all Set-Cookie values into "k=v; k2=v2" format.
-    let cookies: Vec<String> = resp
-        .headers()
-        .get_all(reqwest::header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .map(|s| {
-            // Each Set-Cookie header value is "name=value; Path=...; ..."
-            // We only want the first segment (name=value).
-            s.split(';').next().unwrap_or(s).trim().to_string()
-        })
-        .collect();
-
-    Ok(cookies.join("; "))
+    // The store holds the cookie whether this answer set it or an earlier one did.
+    Ok(reqwest::cookie::CookieStore::cookies(store.as_ref(), &url)
+        .and_then(|v| v.to_str().ok().map(str::to_string))
+        .unwrap_or_default())
 }
 
 /// Convert an HTTP base URL to a WebSocket URL (http → ws, https → wss).
