@@ -90,6 +90,7 @@ mod test_iris_audit_live;
 mod test_iris_audit_sessions_live;
 mod test_iris_doc_depth_live;
 mod test_iris_global_live;
+mod test_iris_test_compiled_253_live;
 mod test_iris_test_e2e;
 mod test_isolation_141;
 mod test_journal_redact_141_live;

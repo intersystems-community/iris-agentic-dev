@@ -1622,14 +1622,17 @@ pub fn build_test_run_code(
         os_lit_inner(token),
     );
 
-    let run = if is_test_production && validate_class_name(pattern).is_ok() {
+    let production = is_test_production && validate_class_name(pattern).is_ok();
+    let run = if production {
         run_in_job(&format!("##class({pattern}).Run()"))
     } else {
+        // The spec and flags are variables: `with_run_root` sets them, and changes them when the run
+        // uses its own root (#253).
         run_in_job(&format!(
-            r#"##class(%UnitTest.Manager).RunTest("{pattern_lit}","{flags_lit}","{token_lit}")"#
+            r#"##class(%UnitTest.Manager).RunTest(iadSpec,iadFlags,"{token_lit}")"#
         ))
     };
-    with_run_root(&pattern_lit, &run)
+    with_run_root(&pattern_lit, &flags_lit, !production, &run)
 }
 
 /// `run` with a usable `^UnitTestRoot` (spec 141 T218). `RunTest` reads its suites from the
@@ -1641,15 +1644,34 @@ pub fn build_test_run_code(
 /// `A/B/`); after the job the previous value (or none) is put back and the directory removed.
 /// `pattern_lit` is already escaped for a string literal and holds no `..` or path separator
 /// (`test_pattern_problem`).
-fn with_run_root(pattern_lit: &str, run: &str) -> String {
-    [
-        " Set iadRootWas=$Get(^UnitTestRoot),iadRootHad=$Data(^UnitTestRoot)#2,iadRootOwn=0".to_string(),
+///
+/// `run` calls `RunTest(iadSpec,iadFlags,...)`, which start as the pattern and `flags_lit`. On its
+/// own root, a `%UnitTest.TestCase` run (`lookup`) names its classes instead (#253): the root is an
+/// empty directory, and `RunTest` takes a directory as a suite only when it holds a file, unless
+/// `/norecursive` is given; with `/noload` it then runs the classes in the test case piece of the
+/// spec from the database. So the compiled, non-abstract `%UnitTest.TestCase` subclasses the
+/// pattern names (the class, the package and its subpackages, or a `*` prefix) go in as `:A;B`
+/// with `/norecursive`. A pattern that already names its test case (`Pkg:Class`) and a root the
+/// instance has are left as they were. When no class matches, the spec stays the pattern and the
+/// run finds nothing, as before.
+fn with_run_root(pattern_lit: &str, flags_lit: &str, lookup: bool, run: &str) -> String {
+    let lookup_line = lookup.then(|| {
         format!(
+            r#" If iadRootOwn,("{pattern_lit}"'[":") {{ Set iadPre=$Piece("{pattern_lit}","*"),iadAll=("{pattern_lit}"["*"),iadCls="",iadRs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name,Abstract FROM %Dictionary.CompiledClass WHERE Name %STARTSWITH ?",iadPre) While iadRs.%Next() {{ Set iadN=iadRs.%Get("Name") If $Select(iadAll:$Extract(iadN,1,$Length(iadPre))=iadPre,1:(iadN=iadPre)||($Extract(iadN,1,$Length(iadPre)+1)=(iadPre_"."))),'iadRs.%Get("Abstract"),$System.CLS.IsMthd(iadN,"%Extends"),$ClassMethod(iadN,"%Extends","%UnitTest.TestCase") {{ Set iadCls=iadCls_$Select(iadCls="":"",1:";")_iadN }} }} If iadCls'="" {{ Set iadSpec=":"_iadCls,iadFlags=iadFlags_"/norecursive" }} }}"#
+        )
+    });
+    [
+        Some(format!(" Set iadRootWas=$Get(^UnitTestRoot),iadRootHad=$Data(^UnitTestRoot)#2,iadRootOwn=0,iadSpec=\"{pattern_lit}\",iadFlags=\"{flags_lit}\"")),
+        Some(format!(
             " If (iadRootWas=\"\")||'##class(%File).DirectoryExists(iadRootWas) {{ Set iadRoot=##class(%File).NormalizeDirectory($System.Util.ManagerDirectory()_\"Temp/iad-\"_$System.Util.CreateGUID()),iadRootOwn=1 Do ##class(%File).CreateDirectoryChain(iadRoot_$Translate($Piece(\"{pattern_lit}\",\"*\"),\".\",\"/\")) Set ^UnitTestRoot=iadRoot }}"
-        ),
-        run.to_string(),
-        " If iadRootOwn { If iadRootHad { Set ^UnitTestRoot=iadRootWas } Else { Kill ^UnitTestRoot } Do ##class(%File).RemoveDirectoryTree(iadRoot) }".to_string(),
+        )),
+        lookup_line,
+        Some(run.to_string()),
+        Some(" If iadRootOwn { If iadRootHad { Set ^UnitTestRoot=iadRootWas } Else { Kill ^UnitTestRoot } Do ##class(%File).RemoveDirectoryTree(iadRoot) }".to_string()),
     ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
     .join("\n")
 }
 
