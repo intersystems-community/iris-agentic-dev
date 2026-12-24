@@ -239,6 +239,7 @@ mod test_sql_translate;
 mod test_sql_translate_131;
 mod test_sql_validators_141;
 mod test_ssh_spawn_171;
+mod test_status_error_shape;
 mod test_storage_gate_172b;
 mod test_storage_gate_172c;
 mod test_storage_globals_gate;
