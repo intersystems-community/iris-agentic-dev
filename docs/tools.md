@@ -858,6 +858,10 @@ iris_global(action="list", global_name="^MyApp.Config")
 iris_global(action="set", global_name="^MyApp.Config", subscripts=["timeout"], value="30")
 ```
 
+When a value is a non-empty `$List`, `get` also returns its elements as `list`, one string per element
+and `null` for an element with no value, on the single node and on each subtree node. `value` stays the
+raw bytes. A `$List` holds a Unicode string as UTF-16, so its raw bytes do not read as text.
+
 **Global names.** `MyApp.Config` and `^MyApp.Config` are the same global, and every gate sees them
 as the same name. After one optional `^`, a name is an optional `%`, a letter, then letters and
 digits with single dots between them, up to 128 characters. Anything else is `INVALID_GLOBAL_NAME`, before any gate or IRIS

@@ -114,6 +114,7 @@ mod test_gate_uncovered_paths;
 mod test_generate_class_141;
 mod test_generate_unit;
 mod test_generator_false_success;
+mod test_global_list_254;
 mod test_global_name_gates_052;
 mod test_guardrails_no_lookup;
 mod test_hints_replay_129;

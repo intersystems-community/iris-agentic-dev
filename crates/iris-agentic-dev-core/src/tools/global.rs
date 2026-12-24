@@ -140,8 +140,11 @@ pub fn parse_get_output(raw: &str) -> serde_json::Value {
         let Some(encoded) = joined.strip_suffix(';') else {
             return err_json("IRIS_EXECUTE_ERROR", UNFINISHED_VALUE);
         };
-        match decode_value(encoded) {
-            Some(value) => serde_json::json!({"success": true, "defined": true, "value": value}),
+        match decode_node(encoded) {
+            Some((value, list)) => with_list(
+                serde_json::json!({"success": true, "defined": true, "value": value}),
+                list,
+            ),
             None => err_json(
                 "IRIS_EXECUTE_ERROR",
                 "the get output is not valid Base64 of UTF-8 text",
@@ -192,13 +195,16 @@ pub fn parse_subtree_output(raw: &str) -> serde_json::Value {
         if open.as_ref().is_some_and(|(_, e)| e.ends_with(';')) {
             let (path, mut encoded) = open.take().expect("checked above");
             encoded.pop();
-            let Some(value) = decode_value(&encoded) else {
+            let Some((value, list)) = decode_node(&encoded) else {
                 return err_json(
                     "IRIS_EXECUTE_ERROR",
                     &format!("unexpected subtree get output at {path}"),
                 );
             };
-            nodes.push(serde_json::json!({"path": path, "value": value}));
+            nodes.push(with_list(
+                serde_json::json!({"path": path, "value": value}),
+                list,
+            ));
         }
     }
     if open.is_some() || !done {
@@ -247,6 +253,31 @@ pub fn clamp_max_subscripts(v: i64) -> i64 {
 // error in the IRIS class compiler. Strategy: return pipe-delimited or newline-delimited
 // plain text and assemble JSON in Rust.
 
+/// A node as a `get` wrote it, without its closing `;`: the value, and the `$List` elements when
+/// the value is one (`<value>!<e1>,<e2>,~`, see [`ENCODE_VALUE`]). `None` when a part is not
+/// Base64 of UTF-8 text.
+fn decode_node(encoded: &str) -> Option<(String, Option<Vec<Option<String>>>)> {
+    let Some((value, elements)) = encoded.split_once('!') else {
+        return Some((decode_value(encoded)?, None));
+    };
+    let list = elements
+        .split(',')
+        .map(|e| match e {
+            "~" => Some(None),
+            e => decode_value(e).map(Some),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((decode_value(value)?, Some(list)))
+}
+
+/// `node` with `"list"` added when the value is a `$List`; a plain value has no `list` key.
+fn with_list(mut node: serde_json::Value, list: Option<Vec<Option<String>>>) -> serde_json::Value {
+    if let Some(list) = list {
+        node["list"] = serde_json::json!(list);
+    }
+    node
+}
+
 /// The value a `get` wrote: Base64 of its UTF-8 bytes. `""` is the empty value.
 fn decode_value(encoded: &str) -> Option<String> {
     use base64::Engine;
@@ -258,7 +289,13 @@ fn decode_value(encoded: &str) -> Option<String> {
 
 /// ObjectScript that writes `val` as Base64 of its UTF-8 bytes, then `;`. A value reaches Rust only
 /// in this form. Decimal code points cost 3.5 times the value in output; Base64 costs 4/3.
-const ENCODE_VALUE: &str = r#"Write $SYSTEM.Encryption.Base64Encode($ZCVT(val,"O","UTF8"),1),";""#;
+///
+/// A non-empty `val` that `$ListValid` accepts also gets its elements between the value and the
+/// `;`: a `!`, then each element as Base64 of its UTF-8 bytes, comma-separated, `~` for an element
+/// with no value (#254). A `$List` stores a Unicode string as UTF-16 code units, so its raw bytes
+/// do not read as text. None of `!`, `,`, `~` or `|` is in the Base64 alphabet, so the `;` still
+/// ends the node and the reader's line breaks can still fall anywhere.
+const ENCODE_VALUE: &str = r#"Write $SYSTEM.Encryption.Base64Encode($ZCVT(val,"O","UTF8"),1) If $ListValid(val),val'="" { Write "!" For iadLi=1:1:$ListLength(val) { Write:iadLi>1 "," If $ListData(val,iadLi) { Write $SYSTEM.Encryption.Base64Encode($ZCVT($List(val,iadLi),"O","UTF8"),1) } Else { Write "~" } } } Write ";""#;
 
 /// Build ObjectScript for a single-node `get`.
 ///
