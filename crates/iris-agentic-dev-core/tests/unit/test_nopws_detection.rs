@@ -110,28 +110,3 @@ fn test_nopws_atelier_required_response_shape() {
         "error message must mention Atelier REST"
     );
 }
-
-/// Check that nopws_is_active() returns true when docker_only URL is set.
-#[test]
-fn test_nopws_is_active_with_sentinel_url() {
-    assert!(
-        iris_agentic_dev_core::tools::nopws::nopws_is_active(true, false),
-        "docker_only must trigger nopws_is_active"
-    );
-}
-
-#[test]
-fn test_nopws_is_active_with_no_pws_version() {
-    assert!(
-        iris_agentic_dev_core::tools::nopws::nopws_is_active(false, true),
-        "no_pws version heuristic must trigger nopws_is_active"
-    );
-}
-
-#[test]
-fn test_nopws_is_not_active_for_normal_connection() {
-    assert!(
-        !iris_agentic_dev_core::tools::nopws::nopws_is_active(false, false),
-        "normal connection must not trigger nopws_is_active"
-    );
-}

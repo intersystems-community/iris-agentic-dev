@@ -8,14 +8,6 @@ pub const NOPWS_ATELIER_REQUIRED: &str = "NOPWS_ATELIER_REQUIRED";
 /// Error code returned when docker exec is needed but no container is configured (FR-007).
 pub const NOPWS_NO_CONTAINER: &str = "NOPWS_NO_CONTAINER";
 
-/// Returns true when NoPWS routing is active (docker exec must be used instead of Atelier).
-///
-/// `docker_only`: base URL is the sentinel `http://127.0.0.1:1`.
-/// `no_pws_version`: version string contains `"2026.2.0AI"` (from `derive_capabilities`).
-pub fn nopws_is_active(docker_only: bool, no_pws_version: bool) -> bool {
-    docker_only || no_pws_version
-}
-
 /// Atelier REST is out of reach for `iris`: the connection is `docker_only`. The guard of every
 /// tool that needs Atelier (FR-010). The version string does not decide: a connection's version
 /// comes from an Atelier answer, and community `2026.2.0AI` images have a web server (#165).
@@ -57,21 +49,6 @@ pub fn execution_path_docker(ssh_host: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nopws_active_docker_only() {
-        assert!(nopws_is_active(true, false));
-    }
-
-    #[test]
-    fn nopws_active_version_heuristic() {
-        assert!(nopws_is_active(false, true));
-    }
-
-    #[test]
-    fn nopws_inactive_normal() {
-        assert!(!nopws_is_active(false, false));
-    }
 
     #[test]
     fn execution_path_local_when_no_ssh() {

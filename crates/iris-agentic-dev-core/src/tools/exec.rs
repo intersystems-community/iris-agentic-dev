@@ -549,16 +549,10 @@ pub fn resolve_route(
     }
 }
 
-/// The route of a connection: `docker_only` is the `http://127.0.0.1:1` sentinel, and a NoPWS build
-/// has no HTTP leg either. The container (a file's, else `IRIS_CONTAINER`) is read here, once per
+/// The route of a connection: a `docker_only` one (the `http://127.0.0.1:1` sentinel) has no HTTP
+/// leg. The container (a file's, else `IRIS_CONTAINER`) is read here, once per
 /// target, and nowhere below.
 pub fn route_for_connection(conn: &IrisConnection, target: RouteTarget) -> ExecRoute {
-    let docker_only =
-        conn.base_url == "http://127.0.0.1:1" || conn.base_url.starts_with("http://127.0.0.1:1/");
-    let no_pws = conn
-        .version
-        .as_deref()
-        .is_some_and(|v| v.contains("2026.2.0AI"));
     // The container a file named for this connection, else `IRIS_CONTAINER`: both are "the default
     // connection's own", and only the default target reads either (a pool member never inherits).
     let env_container = conn.default_container();
@@ -566,7 +560,7 @@ pub fn route_for_connection(conn: &IrisConnection, target: RouteTarget) -> ExecR
         target,
         env_container.as_deref(),
         conn.member.container.as_deref(),
-        crate::tools::nopws::nopws_is_active(docker_only, no_pws),
+        crate::tools::nopws::atelier_unavailable(conn),
         conn.ssh_host.as_deref(),
     )
 }

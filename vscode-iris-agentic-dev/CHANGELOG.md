@@ -1,6 +1,18 @@
 # Changelog
 
-This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.4 installs server 1.8.1. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+This extension installs the iris-agentic-dev server, and each entry below is a server release. Extension 0.5.5 installs server 1.8.2. Releases with no entry here have their notes on the [releases page](https://github.com/intersystems-community/iris-agentic-dev/releases).
+
+## v1.8.2
+
+1.8.2 finishes the fix for AI Hub images that 1.8.1 announced but did not deliver.
+
+### Fixed
+
+- On a `2026.2.0AI` build with a web server, `iris_doc` and `iris_source_control` no longer refuse with `NOPWS_ATELIER_REQUIRED`, and `iris_compile` and `iris_execute` use the web server instead of docker exec (#165). 1.8.1 fixed only what `check_config` reported. A `docker_only` connection behaves as before.
+
+I tested this against the community `irishealth-community:2026.2.0AI.162.0` image.
+
+[v1.8.1...v1.8.2](https://github.com/intersystems-community/iris-agentic-dev/compare/v1.8.1...v1.8.2)
 
 ## v1.8.1
 
@@ -16,7 +28,7 @@ This extension installs the iris-agentic-dev server, and each entry below is a s
 - A syntax error in `iris_execute` code now returns `COMPILE_FAILED` with the compiler's message. It used to say the code had run (#258).
 - The refusal for a system configuration or security global such as `^%SYS` no longer calls it a code-storage global (#259).
 - `iris_doc` multi-document `get`, `iris_search` and `iris_ws_open` reuse their CSP session. Each call used to open a new one, which could use up the license (#190).
-- A community `2026.2.0AI` image with a web server is no longer treated as having none, so `iris_doc` and `iris_symbols` work there (#165).
+- **Correction:** this fix was incomplete in 1.8.1 and `iris_doc` still refused; [1.8.2](https://github.com/intersystems-community/iris-agentic-dev/blob/master/docs/release-notes/v1.8.2.md) finishes it. A community `2026.2.0AI` image with a web server is no longer treated as having none, so `iris_doc` and `iris_symbols` work there (#165).
 
 ### Thanks
 

@@ -4225,16 +4225,9 @@ impl IrisTools {
         // Capability gate: if atelier_rest is unavailable (docker_only or NoPWS build),
         // compile via docker exec immediately — no 52773 probe, no retry.
         {
-            let docker_only = iris.base_url == "http://127.0.0.1:1"
-                || iris.base_url.starts_with("http://127.0.0.1:1/");
-            let no_pws = iris
-                .version
-                .as_deref()
-                .map(|v| v.contains("2026.2.0AI"))
-                .unwrap_or(false);
             let ssh_host_compile = iris.ssh_host.clone();
 
-            if docker_only || no_pws {
+            if nopws::atelier_unavailable(&iris) {
                 // `$SYSTEM.OBJ.Compile` takes class names only: `X.cls` is ERROR #5351 and a routine
                 // is not accepted at all. `CompileList` takes documents with their extension.
                 let code = format!(
@@ -5363,14 +5356,7 @@ impl IrisTools {
     ) -> Result<CallToolResult, McpError> {
         let iris = self.target_conn()?;
         // FR-010: NoPWS guard — iris_doc requires Atelier REST.
-        if nopws::nopws_is_active(
-            iris.base_url == "http://127.0.0.1:1"
-                || iris.base_url.starts_with("http://127.0.0.1:1/"),
-            iris.version
-                .as_deref()
-                .map(|v| v.contains("2026.2.0AI"))
-                .unwrap_or(false),
-        ) {
+        if nopws::atelier_unavailable(&iris) {
             return err_result(nopws::nopws_atelier_required_error());
         }
         let namespace = self.target_ns(p.namespace.as_deref())?;
@@ -7597,14 +7583,7 @@ Methods:
     ) -> Result<CallToolResult, McpError> {
         let iris = self.target_conn()?;
         // FR-010: NoPWS guard — iris_source_control requires Atelier REST.
-        if nopws::nopws_is_active(
-            iris.base_url == "http://127.0.0.1:1"
-                || iris.base_url.starts_with("http://127.0.0.1:1/"),
-            iris.version
-                .as_deref()
-                .map(|v| v.contains("2026.2.0AI"))
-                .unwrap_or(false),
-        ) {
+        if nopws::atelier_unavailable(&iris) {
             return err_result(nopws::nopws_atelier_required_error());
         }
         let result = scm::handle_iris_source_control(
@@ -9315,15 +9294,7 @@ Methods:
         let conn = self.target_pool_member(&name)?;
 
         // NoPWS detection: check if this connection is using the sentinel URL.
-        let is_sentinel = conn.base_url == "http://127.0.0.1:1"
-            || conn.base_url.starts_with("http://127.0.0.1:1/");
-        // Version heuristic: 2026.2.0AI builds have NoPWS (no embedded Apache).
-        let version_nopws = conn
-            .version
-            .as_deref()
-            .map(|v| v.contains("2026.2.0AI"))
-            .unwrap_or(false);
-        let nopws = is_sentinel || version_nopws;
+        let nopws = nopws::atelier_unavailable(&conn);
 
         // iris.cpf probe: when docker_only or nopws config, check WebServer= in cpf.
         let (nopws_detected, nopws_evidence) = if nopws {

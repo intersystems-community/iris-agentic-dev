@@ -3,6 +3,7 @@
 use iris_agentic_dev_core::iris::connection::{compile_failure, DiscoverySource, IrisConnection};
 use iris_agentic_dev_core::policy::code_edit_gate::check_objectscript_code_edit;
 use iris_agentic_dev_core::tools::derive_capabilities;
+use iris_agentic_dev_core::tools::exec::{route_for_connection, RouteTarget};
 use iris_agentic_dev_core::tools::info::modified_route;
 use iris_agentic_dev_core::tools::nopws::atelier_unavailable;
 use serde_json::json;
@@ -76,4 +77,22 @@ fn a_system_global_refusal_does_not_send_the_agent_to_source_tools() {
 
     let code = check_objectscript_code_edit("write ^oddDEF(1)", "default").expect("refused");
     assert!(code.to_string().contains("iris_doc"), "{code}");
+}
+
+/// #165: the version does not move execution off the Atelier API either.
+#[test]
+fn the_version_does_not_change_the_execution_route() {
+    let mut c = IrisConnection::new(
+        "http://localhost:8076",
+        "USER",
+        "_SYSTEM",
+        "SYS",
+        DiscoverySource::ExplicitFlag,
+    );
+    let unversioned = route_for_connection(&c, RouteTarget::DefaultOrEnv);
+    c.version = Some(AI.to_string());
+    assert_eq!(
+        route_for_connection(&c, RouteTarget::DefaultOrEnv),
+        unversioned
+    );
 }
