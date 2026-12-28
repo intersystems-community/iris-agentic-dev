@@ -44,7 +44,7 @@ keyring-core = { version = "1" }
 tree-sitter = "0.27"
 tree-sitter-objectscript = "2.0"
 tree-sitter-objectscript-routine = "2.0"
-quick-xml = "0.42"
+quick-xml = "0.43"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "connect", "handshake"], default-features = false }
 futures-util = { version = "0.3", features = ["sink"] }
 base64 = "0.23"
