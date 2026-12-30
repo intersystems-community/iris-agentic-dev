@@ -97,6 +97,17 @@ done
 # broken source tree.
 CANARY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+# Every sandbox proves spec-gates, not the user's git config (#403): a
+# global core.hooksPath sent the canaries' hooks to the user's own hooks
+# directory, and a global core.excludesFile left the projected runtime
+# out of `git add -A`. Exported, so the gates and hooks the sandboxes run,
+# and the git they run, read only the sandbox's own config as well. Git
+# reads $XDG_CONFIG_HOME/git/ignore and attributes without any config, so
+# those are named empty here.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset GIT_CONFIG_PARAMETERS
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null \
+    GIT_CONFIG_KEY_1=core.attributesFile GIT_CONFIG_VALUE_1=/dev/null
 
 CANARY_SET="format markdown shell bash protect prhook bulk local secret credential protected branding pr spec errexit contract project covered worktree staged"
 
@@ -234,6 +245,21 @@ git_hook() { # <name>
         fi
     done
     return 1
+}
+
+# The directory git runs <dir>'s hooks from, refused unless it lies inside
+# <dir> (#403): a hook installed anywhere else would replace one of the
+# user's own hooks.
+sandbox_hooks_dir() { # <id> <dir>
+    local hooks
+    hooks="$(git -C "$2" rev-parse --git-path hooks)" || setup_fail "$1 hooks path"
+    [[ "$hooks" == /* ]] || hooks="$2/$hooks"
+    case "$hooks" in
+        */../* | */..) setup_fail "$1 hooks path $hooks is outside the sandbox" ;;
+        "$2"/*) ;;
+        *) setup_fail "$1 hooks path $hooks is outside the sandbox" ;;
+    esac
+    printf '%s\n' "$hooks"
 }
 
 # Project the runtime from CANARY_DIR into a sandbox with a minimal policy.
@@ -865,8 +891,7 @@ SH
     (cd "$d" && git add -A && git commit -q -m 'chore: canary worktree seed') >/dev/null 2>&1 \
         || setup_fail "worktree seed commit"
     # The stub goes in after the seed commit, as init installs it.
-    hooks="$(git -C "$d" rev-parse --git-path hooks)" || setup_fail "worktree hooks path"
-    [[ "$hooks" == /* ]] || hooks="$d/$hooks"
+    hooks="$(sandbox_hooks_dir worktree "$d")" || exit 2
     { cp "$stub" "$hooks/pre-commit" && chmod +x "$hooks/pre-commit"; } || setup_fail "worktree install stub"
     git -C "$d" worktree add -q -b canary-wt "$w" >/dev/null 2>&1 || setup_fail "worktree add"
     printf 'probe\n' >"$w/probe.txt"
@@ -912,8 +937,7 @@ run_staged_canary() {
     printf 'seed\n' >"$d/probe.txt" || setup_fail "staged probe"
     (cd "$d" && git add -A && git commit -q -m 'chore: canary staged seed') >/dev/null 2>&1 \
         || setup_fail "staged seed commit"
-    hooks="$(git -C "$d" rev-parse --git-path hooks)" || setup_fail "staged hooks path"
-    [[ "$hooks" == /* ]] || hooks="$d/$hooks"
+    hooks="$(sandbox_hooks_dir staged "$d")" || exit 2
     { mkdir -p "$hooks" && cp "$pre" "$hooks/pre-commit" && chmod +x "$hooks/pre-commit"; } \
         || setup_fail "staged install hook"
     printf 'staged\n' >"$d/probe.txt"

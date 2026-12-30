@@ -339,6 +339,11 @@ if [[ "$GITHOOKS" -eq 1 ]]; then
                 fi
                 if [[ "$LEGACY" -eq 1 && "$WIREMGR" -eq 0 ]]; then
                     :
+                elif gates_calls_through "$f" "$n"; then
+                    # The hook git runs calls gates itself (a shared hook
+                    # that guards the call in an if block, #404): a
+                    # manager entry would run gates twice.
+                    :
                 elif ! gates_manager_wired "$ROOT" "$MANAGER" "$n"; then
                     MGRPLAN="$(addline "$MGRPLAN" "$n")"
                     # --wire-manager appends only where that is safe (#128);

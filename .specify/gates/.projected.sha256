@@ -1,11 +1,11 @@
-# spec-gates-manifest v1 version=0.7.0
+# spec-gates-manifest v1 version=0.7.1
 37a9c1022f7619b7a8d425551f5a8f5de09bc07aaaed1ed3d5fdad30b6e93814  .claude/hooks/gates/format-changed.sh
 5f6c41b3c539970e67036840e35461b3b193e0991e1bc8972297f1d842ab07f8  .claude/hooks/gates/post-edit.sh
 00b9f8fb09511506cc7567f7ce86bd578d0506a724710cfc8ad52d03e9131a1f  .claude/hooks/gates/protect-files.sh
 1dabbe2015ceba48c7241710597e1bdf141410675c12e62ff6d6a6103565628d  .claude/hooks/gates/validate-bash.sh
 17dc226c01e6629747d79c9d972eff86539ea97d7f05ddfaaa92651b21508d4a  .claude/hooks/gates/validate-pr.sh
 9bfadb91d87dcfca771138a5dc69b66081afb45cbed6934ac2dbf04bdc7a5b71  .claude/hooks/gates/verify-quality.sh
-be667e5149707a6f53dce66ff8007d5db49f9c800f1f254d3d523de83e1a4ba3  .specify/gates/canary.sh
+1429b76d5eb3afae201ba5e80e4c205c0c6595f7be35d43cb6f3de9407dba85e  .specify/gates/canary.sh
 bacd58e9fdf85165d5559897d84f2c779ba5c97807869d020b4711613a3a354b  .specify/gates/constitution.sh
 4fb4dadf3b400a06d3ef29aafb6503f320f363371534ba75ebb0a2d9b118d513  .specify/gates/contract.sh
 82cda6691f59bd4ef61d1e2d2278714f23eff2ae12ea3650808ec0b19727c40b  .specify/gates/doctor.sh
@@ -20,7 +20,7 @@ eeefd27e00705b90fdce7f8af1062352824ffade64d48d13e39146866440e7b8  .specify/gates
 58ca5197f808c9450cc3f3e07b53381e69c55bb08c4fd8eff2293824977879ff  .specify/gates/lib/formatter-dispatch.sh
 a79088717f3b37533424e0cf8c8b9b984bd5cbd73dae2ca56cbae43096545193  .specify/gates/lib/install-state.sh
 8e4acc0e4b4bed3195568db083530f7e3171542f1225f67555122feec9b8670c  .specify/gates/lib/local-hooks.sh
-1842ede560aaa31ae87ba712e278cbd4cc431bcb11bf467b7b70da94893723e6  .specify/gates/lib/managers.sh
+1e92d5b168cd568c9624a3c6b67f9081c713ed5d3009c21c5adbce508dde3ccc  .specify/gates/lib/managers.sh
 c8d5df8f4de4989ace7aa5d058c3ea230ca392c8c62a1748f5102d6688a302e2  .specify/gates/lib/manifest.sh
 4a6cee4dff52d3296fdf5ac1883ab02dd61274bbf3b9c1be20bcaf4fd7f767ca  .specify/gates/lib/message.sh
 124bb9def57371a88c65f3e7dbf23df1ba52269c76ebc073d94e61d94bffb12f  .specify/gates/lib/policy-infer.sh
@@ -32,6 +32,6 @@ c53cd0b12cff44fcbe3412d8a24d8a2e3e1e972b03925a7f2b143ac0014c1d86  .specify/gates
 d9557628f1cdcf00c29e18d4cf8f0a4a4dba4e412b67a4de7aa59954456c0c2d  .specify/gates/lib/watch.sh
 dda3085485b5b3ef65ec2c2d6095243c7715ea676e07937561ae0208755bc51d  .specify/gates/policy.schema.json
 ec344ebe116b0d410c8385c59984556a5f3605991b447d686a7a57db2a6d5032  .specify/gates/pr-check.sh
-b5178f0ab50e41a26b9b713fce846ecea8691203a869229d62b291f315549c59  .specify/gates/project.sh
+86c9db7bd14dca459b9c02d4a73ec8d33435815e1d596f3a1cc0304fa559ec01  .specify/gates/project.sh
 d3204f6dd23e442d3994ad27e063955c5bc5ac4e3bbdb72e9c21d1a2938bebe1  .specify/gates/shellcheck.sha256
 6ff0f7c99d04d803293367b091bffcefb0bdad776b439e5de462907f08aff5ff  .specify/gates/verify.sh
