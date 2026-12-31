@@ -108,6 +108,13 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
+  # Nothing that publishes runs unless the agent sandbox holds with this build.
+  sandbox:
+    needs: build
+    uses: ./.github/workflows/sandbox.yml
+    with:
+      from-artifacts: true
+
   build-vsix:
     # After the binaries: the extension pins each binary's SHA-256 and checks
     # its download against it, so the hashes must exist before the VSIX is
@@ -182,7 +189,7 @@ jobs:
           path: iris-agentic-dev-*.cdx.json
 
   release:
-    needs: [build, build-vsix, docker-publish, sbom]
+    needs: [build, build-vsix, docker-publish, sbom, sandbox]
     runs-on: ubuntu-latest
     # A maintainer approves each job that publishes (Settings > Environments > release), and the
     # publishing secrets live in this environment rather than in the repository.
@@ -335,7 +342,7 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
   docker-publish:
-    needs: build
+    needs: [build, sandbox]
     runs-on: ubuntu-latest
     # Pushes `latest`, so it waits for the same approval as the GitHub release.
     environment: release

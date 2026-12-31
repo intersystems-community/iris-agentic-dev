@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": ["WebSearch", "WebFetch"]
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "disableAutoMode": "disable",
+  "skipWebFetchPreflight": true,
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    "CLAUDE_CODE_DISABLE_WEB_FETCH": "1",
+    "DISABLE_UPDATES": "1"
+  }
+}

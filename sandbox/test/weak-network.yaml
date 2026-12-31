@@ -1,0 +1,10 @@
+# For checking the checks: a plain internal network, where the host has an address on the bridge.
+# boundary.sh run with this must FAIL: SANDBOX_TEST_OVERRIDES=test/weak-network.yaml
+services:
+  iris:
+    networks: !override
+      inside:
+        ipv4_address: ${SANDBOX_NET:-172.30.174}.10
+networks:
+  inside:
+    driver_opts: !reset {}

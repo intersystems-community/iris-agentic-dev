@@ -1,0 +1,31 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "websearch": false,
+  "share": "disabled",
+  "formatter": false,
+  "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }],
+  "policies": [
+    { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "websearch:*", "effect": "deny" },
+    { "action": "websearch.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "anthropic", "effect": "allow" },
+    { "action": "provider.use", "resource": "openai", "effect": "allow" },
+    {
+      "action": "provider.use",
+      "resource": "amazon-bedrock",
+      "effect": "allow"
+    },
+    { "action": "plugin.use", "resource": "*", "effect": "deny" },
+    { "action": "experimental.server.pair", "resource": "*", "effect": "deny" }
+  ],
+  "mcp": {
+    "servers": {
+      "iad": {
+        "type": "local",
+        "command": ["/usr/local/bin/iad-mcp"],
+        "codemode": false
+      }
+    }
+  }
+}

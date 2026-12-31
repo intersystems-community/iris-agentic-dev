@@ -326,6 +326,12 @@ See **[docs/cursor-quickstart.md](docs/cursor-quickstart.md)** for install, `mcp
 
 ---
 
+## Try it in a sandbox
+
+To watch an agent build on IRIS without approving each step, [`sandbox/`](sandbox/README.md) starts a disposable
+IRIS, Claude Code or opencode, and iad with `docker compose up -d`. The agent has no access to your files or network,
+apart from your model provider.
+
 ## Connecting to IRIS
 
 ### Native IRIS on Windows or Linux (no Docker)

@@ -786,3 +786,6 @@ jobs:
         run: docker build --build-arg TARGETARCH=amd64 -t iris-agentic-dev-smoke .
       - name: Run smoke tests
         run: IMAGE=iris-agentic-dev-smoke bash tests/docker/smoke.sh
+
+  sandbox:
+    uses: ./.github/workflows/sandbox.yml

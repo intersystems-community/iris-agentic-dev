@@ -1,0 +1,12 @@
+#!/bin/sh
+# Build the allowlist for the one configured provider, then run Squid.
+set -eu
+# shellcheck disable=SC1091 # mounted in the container
+. /conf/provider.env
+case $PROVIDER in
+  anthropic) echo api.anthropic.com ;;
+  openai) echo api.openai.com ;;
+  bedrock) printf 'bedrock-runtime.%s.amazonaws.com\nbedrock.%s.amazonaws.com\n' "$REGION" "$REGION" ;;
+  *) echo "sandbox: unknown provider" >&2 && exit 1 ;;
+esac >/tmp/allow.txt
+exec squid -N -f /etc/squid/sandbox.conf

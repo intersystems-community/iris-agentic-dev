@@ -22,7 +22,10 @@ Rules for anything written here:
 
 ## What's new
 
-Nothing staged.
+- An agent sandbox in `sandbox/`. `docker compose up -d` starts a disposable IRIS, Claude Code or opencode, and iad,
+  and the agent works without asking for approval. It cannot read your files, and the only hosts it can reach are
+  your model provider's. It needs Docker Engine 28 and one credential: an Anthropic or OpenAI key, a Bedrock API key
+  or AWS session credentials. [sandbox/README.md](../sandbox/README.md) lists what it blocks and what it does not.
 
 ## Notable fixes
 

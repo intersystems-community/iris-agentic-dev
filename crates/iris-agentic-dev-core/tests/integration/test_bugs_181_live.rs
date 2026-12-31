@@ -80,20 +80,53 @@ fn a_syntax_error_in_executed_code_is_a_compile_failure() {
         return;
     };
     assert_eq!(v["error_code"], "COMPILE_FAILED", "{v}");
-    assert!(v["error"].as_str().unwrap().contains("ERROR #5475"), "{v}");
+    // The number only: a Japanese instance writes "エラー #5475".
+    assert!(v["error"].as_str().unwrap().contains("#5475"), "{v}");
 }
 
-#[test]
+/// Puts its own class first: an instance with none in `USER` lists no database at all.
+#[tokio::test]
 #[ignore]
-fn what_modified_lists_user_documents() {
-    let Some(v) = tool("iris_info", r#"{"what":"modified","doc_type":"CLS"}"#) else {
-        return;
-    };
+async fn what_modified_lists_user_documents() {
+    let Some(conn) = conn() else { return };
+    let doc = "IadLive181.Modified.cls";
+    let url = conn.atelier_url(&format!("/v1/USER/doc/{doc}"));
+    let http = client_with_store(
+        &conn.tls,
+        ClientKind::Batch,
+        Arc::new(CspSessionStore::new()),
+    )
+    .unwrap();
+    let put = http
+        .put(&url)
+        .basic_auth(&conn.username, Some(&conn.password))
+        .json(
+            &serde_json::json!({"enc": false, "content": ["Class IadLive181.Modified", "{", "}"]}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert!(put.status().is_success(), "{}", put.status());
+    let out = tool("iris_info", r#"{"what":"modified","doc_type":"CLS"}"#);
+    // Deleted before any assert, so a failure leaves nothing behind.
+    let _ = http
+        .delete(&url)
+        .basic_auth(&conn.username, Some(&conn.password))
+        .send()
+        .await;
+    let Some(v) = out else { return };
     assert_eq!(v["success"], true, "{v}");
     let dbs = v["result"]["content"].as_array().expect("databases");
     assert!(
-        !dbs.is_empty() && dbs.iter().all(|d| d["dbsys"] != true),
-        "{v}"
+        dbs.iter().all(|d| d["dbsys"] != true),
+        "a system database is listed"
     );
-    assert!(v["system_databases_omitted"].as_u64().unwrap() > 0, "{v}");
+    assert!(
+        dbs.iter()
+            .filter_map(|d| d["docs"].as_array())
+            .flatten()
+            .any(|d| d["name"] == doc),
+        "{doc} is not listed"
+    );
+    assert!(v["system_databases_omitted"].as_u64().unwrap() > 0);
 }

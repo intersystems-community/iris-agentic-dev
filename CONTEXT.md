@@ -302,3 +302,21 @@ _Avoid_: index hint, plan check
 The nodes of a candidate index global read at an even stride across its whole key range, not the first nodes in
 order. Two transforms that differ only in keys far into the range are told apart by it and not by a prefix walk.
 _Avoid_: random sample, prefix sample
+
+## Agent sandbox
+
+**Agent sandbox**:
+A disposable set of containers holding an IRIS, a coding agent and iad, in which the agent works without asking
+for approval. The containers and their networks are its boundary; iad's gates and the agent's own permission
+settings are not.
+_Avoid_: sandbox alone where a coding agent's own sandbox feature could be meant
+
+**Boundary promise**:
+A statement of what the agent in an agent sandbox cannot do, true whichever agent runs inside, and proven by a
+test that tries it and fails.
+_Avoid_: security guarantee
+
+**Agent profile**:
+Everything about one coding agent that the agent sandbox needs and that differs between agents: how it is
+installed, run without approvals, connected to iad and given its model credential.
+_Avoid_: adapter, plugin

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Listen on the outside network only, so nothing inside the sandbox can use this as a way through.
+# The outside interface is the one with the default route; the inside network has none.
+set -eu
+dev=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+addr=$(ip -4 -o addr show dev "$dev" | awk '{ split($4, a, "/"); print a[1]; exit }')
+exec socat "TCP4-LISTEN:52773,bind=$addr,fork,reuseaddr" TCP4:iris:52773

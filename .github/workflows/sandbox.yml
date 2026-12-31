@@ -1,0 +1,85 @@
+name: Sandbox
+
+# The agent sandbox (sandbox/) against the iad binary being built. No model call and no secret.
+# CI builds the binary here; a release passes its own build artifacts, so what is tested is what
+# would be published.
+on:
+  workflow_call:
+    inputs:
+      from-artifacts:
+        description: Use the calling run's iris-agentic-dev-linux-* artifacts instead of building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the release build
+        if: inputs.from-artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: iris-agentic-dev-linux-${{ matrix.arch }}
+          path: iadbin
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        if: ${{ !inputs.from-artifacts }}
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: ${{ !inputs.from-artifacts }}
+        with:
+          version: "0.16.0"
+      - name: Build the binary
+        if: ${{ !inputs.from-artifacts }}
+        run: |
+          cargo install cargo-zigbuild --locked --version 0.24.0
+          cargo zigbuild --locked --release --target "$TARGET" -p iris-agentic-dev
+          install -D "target/$TARGET/release/iris-agentic-dev" iadbin/iris-agentic-dev
+        env:
+          TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      - name: Name the binary
+        run: |
+          [ -f iadbin/iris-agentic-dev ] || mv "iadbin/iris-agentic-dev-linux-$ARCH" iadbin/iris-agentic-dev
+          chmod 755 iadbin/iris-agentic-dev
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          echo "IADBIN_DIR=$PWD/iadbin" >>"$GITHUB_ENV"
+          echo "SANDBOX_TEST_OVERRIDES=test/candidate.yaml" >>"$GITHUB_ENV"
+        env:
+          ARCH: ${{ matrix.arch }}
+      - name: Credentials
+        run: sandbox/test/credentials.sh
+      - name: Start (Claude Code)
+        run: sandbox/test/start.sh
+      - name: Boundary (Claude Code)
+        run: sandbox/test/boundary.sh
+      - name: The boundary checks can fail
+        # A plain internal network leaves the host reachable. The script must say so: any other
+        # failure would pass an exit-code check without showing that the check can see the host.
+        run: |
+          SANDBOX_TEST_OVERRIDES="$SANDBOX_TEST_OVERRIDES test/weak-network.yaml" sandbox/test/boundary.sh | tee weak.log || true
+          if ! grep -q '^FAIL  the host has an address on the inside network' weak.log; then
+            echo "::error::boundary.sh did not report the host on a weakened network"
+            exit 1
+          fi
+      - name: Start (opencode)
+        run: sandbox/test/start.sh
+        env:
+          SANDBOX_AGENT: opencode
+      - name: Boundary (opencode)
+        run: sandbox/test/boundary.sh
+        env:
+          SANDBOX_AGENT: opencode
+      - name: Lifecycle
+        run: sandbox/test/lifecycle.sh

@@ -1,0 +1,6 @@
+#!/bin/sh
+# iad's command line against the sandbox IRIS, for scripts and for the user.
+set -eu
+# shellcheck disable=SC1091 # mounted in the container
+. /etc/sandbox/env.sh
+exec iris-agentic-dev "$@"

@@ -1,0 +1,7 @@
+# Builds the agent image around the iad binary under test instead of the released one.
+# SANDBOX_TEST_OVERRIDES=test/candidate.yaml IADBIN_DIR=<dir containing iris-agentic-dev>
+services:
+  agent:
+    build:
+      additional_contexts:
+        iadbin: ${IADBIN_DIR:?directory holding the iris-agentic-dev to test}

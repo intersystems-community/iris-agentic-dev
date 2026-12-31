@@ -1,0 +1,48 @@
+#!/bin/sh
+# Accept exactly one model credential and write which provider the proxy may reach (FR-014, FR-015).
+# Receives presence flags, the access key ID and the region. It never sees a secret.
+set -eu
+
+die() {
+  echo "sandbox: $*" >&2
+  exit 1
+}
+
+agent=${SANDBOX_AGENT:-claude}
+case $agent in claude | opencode) ;; *) die "SANDBOX_AGENT must be claude or opencode, not '$agent'." ;; esac
+
+n=0
+provider=
+if [ -n "${HAS_ANTHROPIC:-}" ]; then n=$((n + 1)) provider=anthropic; fi
+if [ -n "${HAS_OPENAI:-}" ]; then n=$((n + 1)) provider=openai; fi
+if [ -n "${HAS_BEDROCK_KEY:-}${AWS_ACCESS_KEY_ID:-}" ]; then n=$((n + 1)) provider=bedrock; fi
+
+[ "$n" -gt 0 ] || die "no model credential. Set ANTHROPIC_API_KEY, OPENAI_API_KEY (opencode only), or for Bedrock
+  AWS_BEARER_TOKEN_BEDROCK or short-lived session credentials, with AWS_REGION."
+[ "$n" -eq 1 ] || die "credentials for more than one provider are set. Unset all but one
+  (ANTHROPIC_API_KEY, OPENAI_API_KEY, or the AWS ones)."
+if [ "$provider" = openai ] && [ "$agent" = claude ]; then
+  die "Claude Code cannot use OPENAI_API_KEY. Use SANDBOX_AGENT=opencode or another credential."
+fi
+
+region=
+if [ "$provider" = bedrock ]; then
+  if [ -n "${HAS_BEDROCK_KEY:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+    die "both a Bedrock API key and AWS access keys are set. Unset one form."
+  fi
+  if [ -z "${HAS_BEDROCK_KEY:-}" ]; then
+    case $AWS_ACCESS_KEY_ID in
+      ASIA*) ;;
+      *) die "long-lived AWS access keys are refused. Use short-lived session credentials
+  (aws configure export-credentials --format env) or a Bedrock API key." ;;
+    esac
+    [ -n "${HAS_AWS_SECRET:-}" ] && [ -n "${HAS_AWS_TOKEN:-}" ] ||
+      die "session credentials need AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN too."
+  fi
+  region=${AWS_REGION:-}
+  # The region goes into the allowlist, so nothing but a region name may pass.
+  printf '%s\n' "$region" | grep -Eq '^[a-z]{2}(-[a-z]+)+-[0-9]$' && [ "$(printf '%s' "$region" | wc -l)" -eq 0 ] ||
+    die "AWS_REGION is missing or not a region name."
+fi
+
+printf 'PROVIDER=%s\nREGION=%s\n' "$provider" "$region" >"${CONF_DIR:-/conf}/provider.env"

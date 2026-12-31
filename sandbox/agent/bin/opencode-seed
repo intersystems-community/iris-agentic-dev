@@ -1,0 +1,21 @@
+#!/bin/bash
+# Choose a model when the user has not: opencode's own defaults for Bedrock and OpenAI are not
+# coding models worth starting with.
+set -euo pipefail
+model=${SANDBOX_MODEL:-}
+if [ -z "$model" ]; then
+  case ${SANDBOX_PROVIDER:?} in
+    anthropic) model=anthropic/claude-sonnet-5-6 ;;
+    openai) model=openai/gpt-6.3-astra ;;
+    bedrock)
+      # A company may deny the "global" profile, so stay in the user's geography where one exists.
+      # shellcheck disable=SC1091 # mounted in the container
+      . /conf/provider.env
+      case $REGION in us-*) geo=us ;; eu-*) geo=eu ;; *) geo=global ;; esac
+      model=amazon-bedrock/$geo.anthropic.claude-sonnet-5-5
+      ;;
+  esac
+fi
+[ -n "$model" ] || exit 0
+mkdir -p "$HOME/.config/opencode"
+jq -n --arg m "$model" '{model: $m}' >"$HOME/.config/opencode/opencode.json"

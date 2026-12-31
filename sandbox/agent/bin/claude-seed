@@ -1,0 +1,14 @@
+#!/bin/bash
+# Answer Claude Code's first-run questions in advance. These keys are not documented; test/start.sh
+# fails if a version bump stops honouring them.
+set -euo pipefail
+f=$HOME/.claude.json
+[ -s "$f" ] || echo '{}' >"$f"
+key=${ANTHROPIC_API_KEY:-}
+tmp=$(mktemp)
+# The key's tail stays inside this container, where the whole key already is.
+K="${key: -20}" jq '.hasCompletedOnboarding = true
+  | .projects["/workspace"].hasTrustDialogAccepted = true
+  | if env.K != "" then .customApiKeyResponses.approved = [env.K] else . end' "$f" >"$tmp"
+cat "$tmp" >"$f"
+rm -f "$tmp"

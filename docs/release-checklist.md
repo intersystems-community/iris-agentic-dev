@@ -11,6 +11,9 @@ Run this before tagging any release. Each item is a gate — don't move on if it
       two `version` fields at the top of `vscode-iris-agentic-dev/package-lock.json`
       (`extension_package_lock_version_matches_package_json` fails until they match)
 - [ ] Bump `"version"` in `.claude-plugin/plugin.json`
+- [ ] Bump `ARG IAD_VERSION` in `sandbox/agent/Dockerfile` and the agent image tag in `sandbox/compose.yaml`
+      (`sandbox_names_the_workspace_version` fails until they match). The sandbox builds on a user's machine only
+      once that release is published
 - [ ] Bump the pinned tag in the direct-download commands in `README.md`,
       `docs/cursor-quickstart.md`, `skills/BENCHMARKING.md` and the `VERSION=` line in
       `skills/iris-agentic-dev-setup/SKILL.md` (`install_docs_pin_the_workspace_version` in
@@ -33,6 +36,10 @@ node -e "const p=require('./.claude-plugin/plugin.json'); console.log(p.version)
       `cargo test --features testing --test integration -- --include-ignored --test-threads=1 <name>`
 - [ ] `cargo audit`, the pinned prettier (`node_modules/.bin/prettier --check`), and
       `python3 scripts/gates/antipatterns.py`
+- [ ] On macOS: `sandbox/test/credentials.sh`, `start.sh` and `boundary.sh` (each with `SANDBOX_AGENT` unset and
+      `=opencode` for the last two), `lifecycle.sh`, and the guided example in `sandbox/README.md` with a real model
+- [ ] The IRIS image pinned in `sandbox/compose.yaml` has more than 30 days of license left (`start.sh` checks it);
+      if not, move the pin and the date in `sandbox/README.md`
 - [ ] The full suite against `iris-dev-iris` only when the release touches tests CI skips (the
       `--skip` list in `.github/workflows/ci.yml`: AI Hub, Samples-BI, the 2026.2 container):
 

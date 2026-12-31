@@ -1,0 +1,152 @@
+# A disposable place for a coding agent to work on IRIS without approval prompts. See README.md.
+# The containers and networks below are the boundary; test/boundary.sh proves it.
+name: iad-sandbox
+
+networks:
+  # No route out, and no host address on the bridge (needs Docker Engine 28 or later).
+  inside:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: ${SANDBOX_NET:-172.30.174}.0/24
+          # Every service has a fixed address. With `ip_range` or a `gateway` here Docker would move
+          # the host's address and the guard on .1 would no longer work.
+  outside: {}
+
+volumes:
+  conf: {}
+  iris-data: {}
+  iris-password: {}
+  agent-password: {}
+  proxy-log: {}
+  workspace: {}
+
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  # Runs once: refuses a bad credential setup, then creates the IRIS password on first start.
+  setup:
+    <<: *hardened
+    build: ./setup
+    network_mode: none
+    environment:
+      SANDBOX_AGENT: ${SANDBOX_AGENT:-claude}
+      HAS_ANTHROPIC: ${ANTHROPIC_API_KEY:+1}
+      HAS_OPENAI: ${OPENAI_API_KEY:+1}
+      HAS_BEDROCK_KEY: ${AWS_BEARER_TOKEN_BEDROCK:+1}
+      HAS_AWS_SECRET: ${AWS_SECRET_ACCESS_KEY:+1}
+      HAS_AWS_TOKEN: ${AWS_SESSION_TOKEN:+1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_REGION: ${AWS_REGION:-}
+    volumes:
+      - conf:/conf
+      - iris-data:/durable
+      - iris-password:/pw/iris
+      - agent-password:/pw/agent
+
+  iris:
+    <<: *hardened
+    image: containers.intersystems.com/intersystems/iris-community@sha256:acc863ad1262b80793ead13f29b2ce2cc6ba926062f989c96a9c220bc3932bd0
+    command: ["--password-file", "/run/sec/iris.pwd"]
+    environment:
+      ISC_DATA_DIRECTORY: /durable/iconfig
+    cap_drop: [NET_RAW]
+    cpuset: ${IRIS_CPUSET:-}
+    volumes:
+      - iris-data:/durable
+      - iris-password:/run/sec
+    networks:
+      inside:
+        # The network's first address. A daemon that ignores `isolated` gives it to the host,
+        # and then this container cannot start.
+        ipv4_address: ${SANDBOX_NET:-172.30.174}.1
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -S -O /dev/null http://localhost:52773/api/atelier/ 2>&1 | grep -qE ' (200|401) '",
+        ]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    stop_grace_period: 60s
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  proxy:
+    <<: *hardened
+    build: ./proxy
+    cap_drop: [ALL]
+    environment:
+      # Not read. It changes with the provider and region, so that `up` recreates the proxy and it
+      # builds its allowlist again. No secret: only the fact that one is set.
+      SANDBOX_ALLOW_FOR: ${ANTHROPIC_API_KEY:+anthropic}${OPENAI_API_KEY:+openai}${AWS_BEARER_TOKEN_BEDROCK:+bedrock}${AWS_ACCESS_KEY_ID:+bedrock}/${AWS_REGION:-}
+    volumes:
+      - conf:/conf:ro
+      - proxy-log:/var/log/sandbox
+    networks:
+      inside:
+        ipv4_address: ${SANDBOX_NET:-172.30.174}.2
+      outside: {}
+    healthcheck:
+      # Looks at the listening socket: a connection would put a line in the log every time.
+      test: ["CMD-SHELL", "netstat -ltn | grep -q ':3128 '"]
+      interval: 2s
+      retries: 30
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  # Brings the Management Portal to this machine only. Listens on the outside network alone.
+  forwarder:
+    <<: *hardened
+    build: ./forwarder
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:${PORTAL_PORT:-52773}:52773"
+    networks:
+      inside:
+        ipv4_address: ${SANDBOX_NET:-172.30.174}.3
+      outside: {}
+    depends_on:
+      iris:
+        condition: service_healthy
+
+  agent:
+    <<: *hardened
+    image: iad-sandbox-agent:${SANDBOX_AGENT:-claude}-1.8.2
+    build:
+      context: ./agent
+      target: ${SANDBOX_AGENT:-claude}
+      additional_contexts:
+        skills: ../skills/skills
+        example: ./example
+    cap_drop: [ALL]
+    init: true
+    environment:
+      - ANTHROPIC_API_KEY
+      - OPENAI_API_KEY
+      - AWS_BEARER_TOKEN_BEDROCK
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
+      - AWS_REGION
+      - SANDBOX_MODEL
+    volumes:
+      - workspace:/workspace
+      - agent-password:/run/sec:ro
+      - conf:/conf:ro
+    networks:
+      inside:
+        ipv4_address: ${SANDBOX_NET:-172.30.174}.4
+    depends_on:
+      iris:
+        condition: service_healthy
+      proxy:
+        condition: service_healthy

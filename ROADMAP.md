@@ -16,6 +16,7 @@ vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 
 - **A container setup to copy.** A docker-compose file with IRIS, an agent and iad, with network
   settings that make it safe to let the agent work without asking about each step.
+  ([spec 174](specs/174-agent-sandbox/spec.md))
 - **Template repositories** for common starting points (a REST API, an interoperability
   production, FHIR), with skills and context already in place.
 - **A published benchmark** anyone can re-run: the same IRIS tasks with and without iad, and with

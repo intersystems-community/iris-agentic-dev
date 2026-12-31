@@ -1,0 +1,6 @@
+#!/bin/sh
+# iad as the agents start it. Keeps the password out of every configuration file.
+set -eu
+# shellcheck disable=SC1091 # mounted in the container
+. /etc/sandbox/env.sh
+exec iris-agentic-dev mcp "$@"

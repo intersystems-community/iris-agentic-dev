@@ -1,0 +1,16 @@
+#!/bin/bash
+# Start the chosen agent with no approval prompts.
+set -euo pipefail
+# shellcheck disable=SC1091 # mounted in the container
+. /etc/sandbox/env.sh
+cd /workspace
+case $SANDBOX_AGENT in
+  claude)
+    claude-seed
+    exec claude "$@"
+    ;;
+  opencode)
+    opencode-seed
+    exec opencode "$@"
+    ;;
+esac

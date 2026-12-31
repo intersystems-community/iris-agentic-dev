@@ -22,6 +22,8 @@ iris-agentic-dev tool check_config --args '{}'
 
 ---
 
+The [agent sandbox](../sandbox/README.md) needs none of this: it connects iad to its own IRIS.
+
 ## Where configuration comes from
 
 iad reads settings from four places, and they are not equal. The difference decides what a
