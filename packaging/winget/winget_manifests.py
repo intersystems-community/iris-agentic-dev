@@ -20,7 +20,7 @@ import re
 import sys
 
 IDENTIFIER = "InterSystemsCommunity.IrisAgenticDev"
-MANIFEST_VERSION = "1.10.0"
+MANIFEST_VERSION = "1.28.0"
 REPO = "https://github.com/intersystems-community/iris-agentic-dev"
 ASSET = "iris-agentic-dev-windows-x86_64.exe"
 COMMAND = "iris-agentic-dev"

@@ -3,7 +3,7 @@
 winget installs whatever the manifest names and checks only the hash the manifest gives, so a
 wrong URL, version or hash ships to every Windows user who runs `winget upgrade`. The manifests
 are generated, never edited by hand, and these tests pin what the generator writes: the official
-1.10.0 schemas, the identifier Tom chose (D1), and the release asset the URL points at.
+1.28.0 schemas, the identifier Tom chose (D1), and the release asset the URL points at.
 """
 
 import json
@@ -21,7 +21,7 @@ _REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 _GENERATOR = os.path.join(_REPO_ROOT, "packaging", "winget", "winget_manifests.py")
-_SCHEMAS = os.path.join(_REPO_ROOT, "packaging", "winget", "schemas", "1.10.0")
+_SCHEMAS = os.path.join(_REPO_ROOT, "packaging", "winget", "schemas", "1.28.0")
 _SUBMIT = os.path.join(_REPO_ROOT, "scripts", "winget-submit.sh")
 
 IDENTIFIER = "InterSystemsCommunity.IrisAgenticDev"
@@ -81,7 +81,7 @@ def manifests(tmp_path):
 
 
 def _schema(kind):
-    with open(os.path.join(_SCHEMAS, f"manifest.{kind}.1.10.0.json")) as f:
+    with open(os.path.join(_SCHEMAS, f"manifest.{kind}.1.28.0.json")) as f:
         return json.load(f)
 
 
@@ -100,7 +100,7 @@ def test_identifier_and_version_agree_across_the_three_files(manifests):
     for key in ("version", "locale", "installer"):
         assert manifests[key]["PackageIdentifier"] == IDENTIFIER
         assert manifests[key]["PackageVersion"] == VERSION
-        assert manifests[key]["ManifestVersion"] == "1.10.0"
+        assert manifests[key]["ManifestVersion"] == "1.28.0"
     assert manifests["version"]["DefaultLocale"] == "en-US"
     assert manifests["locale"]["PackageLocale"] == "en-US"
 
